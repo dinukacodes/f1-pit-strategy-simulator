@@ -1,2 +1,6 @@
-numpy==2.0.2
-matplotlib==3.9.2
+# Exact versions that produced the committed notebook outputs and figures (Python 3.13).
+# numpy >= 2.0 gives identical numbers; these pins only make the figures byte-stable.
+numpy==2.5.3
+matplotlib==3.11.2
+# to open and run the notebook locally (README quick start)
+notebook>=7
