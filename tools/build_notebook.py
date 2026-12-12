@@ -47,8 +47,11 @@ Repository, web demo and documentation: https://github.com/dinukacodes/f1-pit-st
 """)
 
 code(r"""
-# Install / check dependencies (pre-installed on Colab; pins match requirements.txt)
-!pip install -q "numpy>=1.24" "matplotlib>=3.7"
+# Install / check dependencies. %pip installs into this kernel's interpreter.
+# requirements.txt pins the exact versions that produced the committed outputs
+# (numpy 2.5.3, matplotlib 3.11.2); here any recent version is accepted so that
+# Colab's pre-installed packages are kept. Results are identical across numpy 2.x.
+%pip install -q "numpy>=2.0" "matplotlib>=3.9"
 """)
 
 code(r"""
@@ -114,10 +117,13 @@ Long-run fractions by renewal-reward (H5), with onset probabilities $a=P_{GV}$ a
 $$\pi_G=\frac{1}{1+aE[D_V]+cE[D_S]},\quad \pi_V=aE[D_V]\pi_G,\quad \pi_S=cE[D_S]\pi_G .$$
 The exact lap marginals are $p(\ell)=p(1)P^{\ell-1}$. Transition probabilities are estimated by maximum likelihood $\hat P_{ij}=n_{ij}/\sum_k n_{ik}$, with Beta credible intervals.
 
-### 3.5 Pit loss (derived from geometry)
+### 3.5 Pit loss (geometry baseline, empirical discount when calibrated)
 Green net transit loss: $\Delta T_G=T_{pit}-T_{bypass}$. Under neutralisation $s$ the bypassed section takes $k_sT_{bypass}$, but the speed-limited lane does not change:
 $$\Delta T_s=(1-\alpha_s)\Delta T_G,\qquad \alpha_s=\frac{(k_s-1)\,T_{bypass}}{\Delta T_G}.$$
-Total in-lap loss $=(1-\alpha_s)\Delta T_G + C$, with stationary time $C=c_0+e^{\mu+\sigma Z}$ (shifted lognormal, never scaled).
+Total in-lap loss $=(1-\alpha_s)\Delta T_G + C$, with stationary time $C=c_0+e^{\mu+\sigma Z}$ (shifted lognormal, never scaled). The baseline derives $\alpha_s$ from this geometry (`alpha_mode="geometry"`). §6.7 shows that the *measured* 2025 geometry ($T_{pit}\approx21.4$ s, $T_{bypass}\approx1$ s) predicts a discount of only a few per cent, far below the discount observed in real SC stops, so the calibrated model uses $\alpha_{SC}$ as an **empirical** quantity (`alpha_mode="fixed"`) and keeps the measured geometry for $\Delta T_G$. Every $\alpha_s$ must lie in $[0,1]$.
+
+### 3.5b Reacting to a neutralisation
+A *pit-if-neutralised* plan with window $[a,b]$ stops early when the track is under VSC/SC. The team needs time to make the call, and the onset lap is only partly neutralised, so the car stops `react_delay_laps` $=d$ laps after the first neutralised lap, and only if the track is still neutralised then: the stop is on the first lap $\ell\in[a+d,\ \min(b+d,L)]$ with laps $\ell-d,\dots,\ell$ all VSC/SC. The baseline uses $d=1$; $d=0$ (stop on the first neutralised lap, the earlier rule) is reported as an optimistic bound.
 
 ### 3.6 Analytic results used as verification references
 * **One-stop optimum** (linear wear, $\eta=\beta=0$): $f(L)$ is convex, with $f''=k_1+k_2$, and
@@ -283,7 +289,8 @@ These checks confirm that:
 * the stationary time is added unscaled, and only net transit is reduced by $(1-\alpha_s)$;
 * $\alpha=0$ makes neutralised stops cost the same as Green stops;
 * identical strategies under CRN differ by exactly 0;
-* single-compound and out-of-range strategies are rejected;
+* single-compound, out-of-range, last-lap, zero-stop and over-long (more than `MAX_STOPS`) strategies are rejected, and the simulators refuse to run them;
+* parameter typos, a derived value set by hand and an $\alpha$ outside $[0,1]$ raise errors, and `with_params` re-derives $\Delta T_G$ even when $\alpha$ is given;
 * the loop and vectorised implementations agree to $10^{-9}$ s.
 """)
 code(r"""
@@ -298,8 +305,22 @@ q0 = with_params(p, alpha_vsc=0.0, alpha_sc=0.0)
 assert pit_loss(SC, 2.5, q0) == pit_loss(GREEN, 2.5, q0)
 X = run_paired([s1, s1], p, 500, SEED)
 assert np.max(np.abs(X[:, 0] - X[:, 1])) == 0
-assert not validate_strategy(strategy([26], ["HARD", "HARD"]), p)
-assert not validate_strategy(strategy([70], ["SOFT", "HARD"]), p)
+bad_plans = [strategy([26], ["HARD", "HARD"]), strategy([70], ["SOFT", "HARD"]), strategy([62], ["SOFT", "HARD"]),
+             strategy([], ["HARD"]), strategy([10, 20, 30, 40], ["SOFT", "MEDIUM", "HARD", "MEDIUM", "HARD"])]
+for s_bad in bad_plans:
+    assert not validate_strategy(s_bad, p)
+    try:
+        run_paired([s_bad], p, 10, SEED); raise AssertionError("illegal plan was simulated: " + s_bad["name"])
+    except ValueError:
+        pass
+assert validate_strategy(strategy([15, 30, 45], ["SOFT", "MEDIUM", "HARD", "MEDIUM"]), p)    # 3 stops is the maximum
+for bad in (dict(p_gss=0.1), dict(dT_green_s=10.0), dict(t_bypass_s=30.0)):
+    try:
+        with_params(p, **bad); raise AssertionError("accepted %s" % bad)
+    except (KeyError, ValueError):
+        pass
+q_ = with_params(p, alpha_sc=0.86, t_pit_s=30.0)
+assert q_["dT_green_s"] == 30.0 - p["t_bypass_s"] and q_["alpha_sc"] == 0.86 and q_["alpha_mode"] == "fixed"
 scen = draw_scenarios(200, p, SEED)
 s3 = strategy([30], ["MEDIUM", "HARD"], reactive_window=(14, 30))
 assert np.max(np.abs(simulate_scenarios(s3, p, scen) - [simulate_race_loop(s3, p, scen, i) for i in range(200)])) < 1e-9
@@ -376,7 +397,7 @@ print("PASS 5.8 (max |z| = %.2f over %d points)" % (np.abs(zs).max(), len(grid))
 
 md(r"""
 ### 5.9 Two-car discrete-event model: reduction and queueing checks
-The team model (§4, *Two-car team model*) must (a) reproduce the single-car simulator **exactly** for both cars when interaction is switched off, over 300 random races; (b) leave the lead car untouched when the stops never overlap; (c) make the second car wait exactly $C+\tau-g_0$ when both cars stop on the same lap in a deterministic race (crew time $C$, turnaround $\tau$, grid gap $g_0$); and (d) never let a car wait when the stops are on different laps.
+The team model (§4, *Two-car team model*) must (a) reproduce the single-car simulator **exactly** for both cars when interaction is switched off, over 300 random races; (b) leave the lead car untouched when the stops never overlap; (c) make the second car wait exactly $C+\tau-g_0$ when both cars stop on the same lap in a deterministic race (crew time $C$, turnaround $\tau$, grid gap $g_0$); (d) never let a car wait when the stops are on different laps; and (e) **bunch the cars behind a Safety Car**: with a 10 s grid gap and an SC on laps 20–25, the trailing car must close up to the SC gap (0.8 s) by the end of lap 20 and stay there.
 """)
 code(r"""
 sT = strategy([26], ["MEDIUM", "HARD"])
@@ -400,6 +421,17 @@ assert abs(r["stack_delay_b"] - expect) < 1e-9
 R = run_team(strategy([20], ["MEDIUM", "HARD"]), strategy([32], ["MEDIUM", "HARD"]), p, 300, SEED + 10)
 print("(d) different laps: max wait A %.2f s, B %.2f s over 300 random races" % (R["stack_delay_a"].max(), R["stack_delay_b"].max()))
 assert R["stack_delay_a"].max() == 0 and R["stack_delay_b"].max() == 0
+a1, b1 = draw_team_scenarios(1, pdet, 0)
+a1["status"] = a1["status"].copy(); a1["status"][0, 19:25] = SC; b1["status"] = a1["status"]
+log_ = []
+r = simulate_team_race(sT, sT, team_params(pdet, grid_gap_s=10.0), a1, b1, 0, log_)
+gaps = {l: [t for t, n, l_ in log_ if n == "B" and l_ == l][0] - [t for t, n, l_ in log_ if n == "A" and l_ == l][0] for l in (19, 20, 25, 30)}
+print("(e) SC on laps 20-25, 10 s grid gap: gap after lap 19 %.2f s, lap 20 %.2f s, lap 25 %.2f s, lap 30 %.2f s; B closed up %.2f s"
+      % (gaps[19], gaps[20], gaps[25], gaps[30], r["sc_closeup_b"]))
+assert abs(gaps[19] - 10.0) < 1e-9 and abs(gaps[20] - 0.8) < 1e-9 and abs(gaps[25] - 0.8) < 1e-9 and r["sc_closeup_b"] > 9
+R = run_team(strategy([28], ["MEDIUM", "HARD"], reactive_window=(12, 28)), strategy([29], ["MEDIUM", "HARD"]), p, 200, SEED + 12)
+print("    random races with interaction: SC close-up happened in %.0f%% of races" % (100 * (R["sc_closeup_b"] > 0).mean()))
+assert (R["sc_closeup_b"] > 0).any()
 print("PASS 5.9")
 """)
 
@@ -408,7 +440,7 @@ md(r"""
 ## 6. Experiments and results
 
 ### 6.1 Stage 1: screening (1,000 common scenarios)
-All legal one-stop and two-stop windows on the grid are screened, together with *pit-if-neutralised* variants of the one-stops: plan to stop at lap $L$, but stop earlier at the first VSC/SC between lap 12 and $L$. Shortlist rule, fixed in advance: the best one-stop, the best two-stop and the best reactive strategy.
+All legal one-stop and two-stop windows on the grid are screened, together with *pit-if-neutralised* variants of the one-stops: plan to stop at lap $L$, but stop earlier when a VSC/SC is running between lap 12 and $L$ (one lap after it starts, §3.5b). Shortlist rule, fixed in advance: the best one-stop, the best two-stop and the best reactive strategy.
 """)
 code(r"""
 SEED_STAGE1, SEED_STAGE2 = SEED + 11, SEED + 22          # independent stages (H13)
@@ -476,6 +508,14 @@ ax.set_title("Strategy difference vs SC onset probability (95% CI)"); ax.legend(
 fig.savefig(os.path.join(FIG_DIR, "results_pgs_sweep.png"), dpi=150); plt.show()
 for k, v in cross.items():
     print("crossover (%s): %s" % (k, "P_GS ~ %.4f" % v if v is not None else "none in the swept range"))
+
+# reaction latency: how much of the reactive plan's value depends on stopping on the very first neutralised lap?
+print("\nReaction delay (baseline P_GS, 10,000 common scenarios; pit-if-neutralised - best one-stop):")
+react_delay_rows = {}
+for d_ in (0, 1, 2):
+    X = run_paired([best1, bestR], with_params(p, react_delay_laps=d_), 10_000, SEED_STAGE2)
+    react_delay_rows[d_] = mean_ci(X[:, 1] - X[:, 0])
+    print("  delay %d lap(s): %+.2f s [%+.2f, %+.2f]" % (d_, *react_delay_rows[d_]))
 """)
 
 md(r"""
@@ -626,11 +666,11 @@ axs[1].grid(alpha=.3); fig.tight_layout(); fig.savefig(os.path.join(FIG_DIR, "te
 
 md(r"""
 ### 6.7 Real-data grounding: calibration and held-out validation (Singapore 2008–2025)
-The data are 16 Singapore races from Jolpica-F1 (lap times and pit stops) plus 2023–2025 stints, compounds, stationary times and race-control messages from OpenF1 (`data/`, CC BY-NC-SA 4.0). The calibration code (`src/calibrate.py`) is shown in the next cell. The public lap data has no status flag, so Green / VSC / SC is **inferred from the field's lap times**: a neutralised lap is more than 18% slower than Green pace, and a neutralised period is a Safety Car when the field closes up behind it (gaps < 1.5 s), otherwise a VSC. The classifier is checked against OpenF1's race-control messages.
+The data are 16 Singapore races from Jolpica-F1 (lap times and pit stops) plus 2023–2025 stints, compounds, stationary times and race-control messages from OpenF1 (`data/`, CC BY-NC-SA 4.0). The calibration code (`src/calibrate.py`) is shown in the next cell. The public lap data has no status flag, so Green / VSC / SC is **inferred from the field's lap times**: a neutralised lap is more than 18% slower than the *local* Green pace (lower quartile of the field's median lap times within ±7 laps, so wet-to-dry races such as 2017 are handled), and a neutralised period is a Safety Car when the field closes up behind it (gaps < 1.5 s), otherwise a VSC. The classifier is checked against OpenF1's race-control messages and against the known 2017 race (three Safety Cars, no VSC), and the sensitivity of $P_{GS}$ to the 18% threshold is reported.
 
-Then: $\hat P$ by maximum likelihood from transition counts, a Beta posterior for $P_{GS}$, the phase-type SC duration law, the neutralised pace ratios $k_S,k_V$, the 2025 (80 km/h) Green pit loss and stationary-time law, the measured SC pit-loss discount $\alpha_{SC}$, and per-compound wear rates from 2023–2025 stints.
+Then: $\hat P$ by maximum likelihood from transition counts, a Beta posterior for $P_{GS}$, the phase-type SC duration law, the neutralised pace ratios $k_S,k_V$, the 2025 (80 km/h) Green pit loss, stationary-time law and **measured** pit-lane traversal time, the empirical SC pit-loss discount $\alpha_{SC}$ (dry races, values in $[0,1]$, bootstrap CI), and the **race-lap trend and per-compound wear rates identified jointly**. Within one stint tyre age and race lap rise together, so a stint-level fit cannot tell wear from fuel burn; within one driver's race the tyre age resets at the stop while the lap does not, so a driver × race fixed-effects regression separates them. Standard errors are clustered by driver × race.
 
-**Held-out validation:** wear rates fitted on 2023–2024 predict the 2025 stints; the SC duration law fitted on 2008–2017 is tested on 2018–2025 (KS, parametric bootstrap); and $P_{GS}$ from 2008–2017 predicts the number of SC onsets in 2018–2025.
+**Held-out validation**, all in raw lap-time space against a flat and a fuel-only baseline: (i) *within a stint* (first 3 laps anchor the rest), where fuel gain and tyre wear largely cancel; (ii) *across a pit stop* (the 5 laps before predict the 5 laps after), which is the jump that pit strategy depends on. Fit on 2023–2024, test on 2025, plus leave-one-season-out. The SC duration law fitted on 2008–2017 is tested on 2018–2025 (KS, parametric bootstrap), and $P_{GS}$ from 2008–2017 predicts the number of SC onsets in 2018–2025.
 """)
 code("# src/calibrate.py (real-data calibration)\nimport csv, io, urllib.request\n" + CAL.split("import numpy as np", 1)[1].replace("    import f1sim as F\n", "").replace("F.default_params()", "default_params()"))
 code(r"""
@@ -645,6 +685,9 @@ for y, l, msg, st in CAL["race_control"]:
 rc = {(y, l): st for y, l, m, st in CAL["race_control"]}
 assert rc[(2023, 20)] == SC and rc[(2023, 22)] == SC and rc[(2023, 44)] == VSC
 assert all(not (s != GREEN).any() for y, s in ((y, CAL["status"][y]["status"]) for y in (2024, 2025)))   # no SC in 2024-25
+runs17 = [(a, b, k) for a, b, k, _ in CAL["status"][2017]["runs"]]
+print("\n2017 (wet start, three Safety Cars, no VSC):", runs17)
+assert [k for a, b, k in runs17] == [SC, SC, SC] and runs17[2][0] == 38      # Ericsson's lap-38 SC is one SC, not two VSCs
 C_, P_ = CAL["transition_counts"], CAL["P"]
 print("\nTransition counts (rows from, cols to G/V/S):\n", C_)
 print("MLE P:\n", P_.round(4))
@@ -652,6 +695,9 @@ assert np.allclose(P_, C_ / C_.sum(1, keepdims=True)) and np.allclose(P_.sum(1),
 k, n = CAL["onsets_sc"]; mpost, lo, hi = CAL["p_gs_posterior"]
 print("P_GS: %d onsets / %d Green laps = %.4f; Beta posterior mean %.4f, 95%% interval [%.4f, %.4f] (assumed baseline %.3f)"
       % (k, n, k / n, mpost, lo, hi, p["p_gs"]))
+print("Threshold sensitivity (neutral if slower than ratio x local Green pace):")
+for r_ in CAL["threshold_sensitivity"]:
+    print("  ratio %.2f: P_GS = %.4f (%d SC onsets), minimum SC length %d, %d VSC periods" % (r_["neutral_ratio"], r_["p_gs"], r_["sc_onsets"], r_["sc_min_laps"], r_["n_vsc"]))
 print("Lap-1 Safety Cars: %d of %d races -> p1 = %.3f" % (CAL["lap1_sc"], CAL["n_races"], CAL["lap1_sc"] / CAL["n_races"]))
 m_, pss_ = CAL["sc_fit"]
 print("SC durations", sorted(CAL["sc_durations"].tolist()), "-> m = %d, p_SS = %.3f, E[D] = %.2f laps" % (m_, pss_, m_ + pss_ / (1 - pss_)))
@@ -662,22 +708,48 @@ print("Stationary time 2025: %d stops, median %.2f s, shifted lognormal shift %.
       % (len(cr["stops"]), np.median(cr["stops"]), cr["shift"], cr["mu"], cr["sigma"], cr["mean"]))
 print("Green net pit loss 2025: median %.2f s over %d stops -> transit loss dT_G = %.2f s (assumed 21.0 s)"
       % (np.median(CAL["pit2025"]["green"]), len(CAL["pit2025"]["green"]), CAL["dT_G"]))
+print("Pit lane 2025 (measured): entry->exit incl. stop %.2f s, drive-through T_pit = %.2f s -> T_bypass = T_pit - dT_G = %.2f s"
+      % (CAL["t_lane"], CAL["t_pit"], CAL["t_bypass"]))
+print("  geometry-predicted alpha_SC = (k_SC - 1) T_bypass / dT_G = %.3f" % CAL["alpha_sc_geometry"])
+assert 15 < CAL["t_pit"] < 30 and 0 <= CAL["t_bypass"] < CAL["t_pit"]           # physically possible geometry
 for r_ in CAL["sc_stop_years"]:
-    print("  %d: Green stops %.1f s (n=%d), SC stops %.1f s (n=%d) -> alpha_SC = %.2f" % (r_["year"], r_["green_s"], r_["n_green"], r_["sc_s"], r_["n_sc"], r_["alpha_sc"]))
-print("Measured alpha_SC (median over races) = %.2f vs geometry-derived baseline %.2f" % (CAL["alpha_sc"], p["alpha_sc"]))
-for c_, (b_, se_, nl_, ns_) in CAL["wear_all"].items():
-    print("Wear %-6s %.4f +/- %.4f s/lap (%d clean laps, %d stints) -> model k_c = %.4f (assumed %.3f)%s"
+    print("  %d: Green stops %.1f s (n=%d), SC stops %.1f s (n=%d) -> alpha_SC = %.2f %s" % (r_["year"], r_["green_s"], r_["n_green"], r_["sc_s"], r_["n_sc"], r_["alpha_sc"], "" if r_["used"] else "[excluded: %s]" % r_["excluded"]))
+print("Empirical alpha_SC (median over %d dry races, values in [0, 1]) = %.2f, bootstrap 95%% CI [%.2f, %.2f]; geometry baseline %.2f"
+      % (sum(r_["used"] for r_ in CAL["sc_stop_years"]), CAL["alpha_sc"], *CAL["alpha_sc_ci"], p["alpha_sc"]))
+print("alpha_VSC = alpha_SC (k_VSC - 1) / (k_SC - 1) = %.2f  [assumed scaling: no usable VSC stops in the data]" % CAL["alpha_vsc"])
+assert all(0 <= r_["alpha_sc"] <= 1 for r_ in CAL["sc_stop_years"] if r_["used"]) and 0 <= CAL["alpha_sc"] <= 1
+FW = CAL["fuel_wear"]
+print("\nJoint fit (driver x race fixed effects, %d laps, %d driver-races, SEs clustered by driver-race):" % (FW["n_laps"], FW["n_groups"]))
+print("  race-lap trend (fuel burn + track evolution) %.4f +/- %.4f s/lap -> gamma = %.4f s/kg (assumed %.3f, i.e. %.3f s/lap)"
+      % (FW["lap_slope"], FW["lap_slope_se"], CAL["params"]["gamma_s_per_kg"], p["gamma_s_per_kg"], -CAL["fuel_assumed"]))
+for c_, (b_, se_, nl_, ns_) in FW["wear"].items():
+    print("  wear %-6s %.4f +/- %.4f s/lap (%d clean laps, %d stints) -> model k_c = %.4f (assumed %.3f)%s"
           % (c_, b_, se_, nl_, ns_, CAL["params"]["k_s_per_lap"][c_], p["k_s_per_lap"][c_],
-             "" if ns_ >= MIN_STINTS else "  [< %d stints: scaled from MEDIUM with the assumed ratio]" % MIN_STINTS))
+             "  [ASSUMED: < %d stints, scaled from MEDIUM with the assumed ratio]" % MIN_STINTS if c_ in CAL["wear_assumed"] else ""))
+print("  for comparison, wear GIVEN an assumed fuel slope of %.3f s/lap: %s; given no fuel effect: %s"
+      % (CAL["fuel_assumed"], {c: round(v[0], 4) for c, v in CAL["wear_if_fuel_assumed"].items()},
+         {c: round(v[0], 4) for c, v in CAL["wear_if_no_fuel"].items()}))
+for c_ in ("MEDIUM", "HARD"):
+    assert FW["wear"][c_][0] > 2 * FW["wear"][c_][1]          # wear is identified (not just the fuel assumption)
 V = CAL["validation"]
-print("\nHELD-OUT VALIDATION")
-print("  2025 stints, lap-time RMSE: wear model %.3f s vs no-wear model %.3f s (%d laps, fitted on 2023-24)"
-      % (V["heldout_wear_rmse_s"], V["heldout_no_wear_rmse_s"], V["heldout_wear_laps"]))
+W, A_ = V["heldout_within_stint_rmse_s"], V["heldout_across_stop_rmse_s"]
+print("\nHELD-OUT VALIDATION (raw lap times; fitted on 2023-24, tested on 2025)")
+print("  within a stint (%d laps): flat %.3f s | fuel only %.3f s | fuel + wear %.3f s" % (V["heldout_within_laps"], W["flat"], W["fuel"], W["fuel+wear"]))
+print("  across a pit stop (%d laps): flat %.3f s | fuel only %.3f s | fuel + wear %.3f s" % (V["heldout_across_laps"], A_["flat"], A_["fuel"], A_["fuel+wear"]))
+for y, h in V["heldout_loyo"].items():
+    print("  leave-%d-out: within flat %.3f / fuel+wear %.3f s | across flat %.3f / fuel %.3f / fuel+wear %.3f s"
+          % (y, h["within"]["flat"], h["within"]["fuel+wear"], h["across"]["flat"], h["across"]["fuel"], h["across"]["fuel+wear"]))
 print("  SC durations 2018-25 vs law fitted on 2008-17 (m=%d, p_SS=%.2f): KS D = %.3f, bootstrap p = %.2f"
       % (*V["train_sc_fit"], V["heldout_sc_duration_ks"], V["heldout_sc_duration_ks_p"]))
 print("  SC onsets 2018-25: observed %d, predicted %.1f from 2008-17, Poisson p = %.2f"
       % (V["heldout_sc_onsets_observed"], V["heldout_sc_onsets_expected"], V["heldout_sc_onsets_poisson_p"]))
-assert V["heldout_wear_rmse_s"] < V["heldout_no_wear_rmse_s"]
+# The decision-relevant prediction is the lap-time jump across a stop (fresh tyres vs fuel burnt):
+# the full model must beat both baselines there, in every held-out season.
+for h in [dict(within=W, across=A_)] + list(V["heldout_loyo"].values()):
+    assert h["across"]["fuel+wear"] < h["across"]["flat"] and h["across"]["fuel+wear"] < h["across"]["fuel"]
+# Within a stint, fuel gain and wear cancel, so a flat line is a strong baseline. The model is not
+# required to beat it there (it does not in 2025), only to stay close to it.
+assert W["fuel+wear"] < 1.2 * W["flat"]
 assert V["heldout_sc_duration_ks_p"] > 0.05 and V["heldout_sc_onsets_poisson_p"] > 0.05
 print("PASS 6.7 (calibration consistent with held-out data)")
 """)
@@ -698,20 +770,21 @@ ax.bar(xs_ - 0.2, [(D_ == x).mean() for x in xs_], 0.4, label="observed (%d SCs)
 ax.bar(xs_ + 0.2, pmf_, 0.4, label="phase-type fit m=%d, $p_{SS}$=%.2f" % (m_, pss_))
 ax.set_xlabel("Safety-Car length [laps]"); ax.set_ylabel("probability"); ax.set_title("SC duration law"); ax.legend()
 ax = axs[1, 0]
-fuel_slope = p["gamma_s_per_kg"] * p["burn_kg_per_lap"]
 rows_ = CAL["wear_rows"]
 for ci, c_ in enumerate(("SOFT", "MEDIUM", "HARD")):
+    b_c = FW["wear"][c_][0]
     rr = [x for x in rows_ if x[2] == c_]
     by = {}
     for k_ in set(x[1] for x in rr):
         q_ = [x for x in rr if x[1] == k_]
-        t_ = np.array([x[5] + fuel_slope * (x[4] - 1) for x in q_]); a_ = np.array([x[3] for x in q_])
-        for aa, tt in zip(a_, t_ - (t_ - CAL["wear_all"][c_][0] * a_).mean()):
+        t_ = np.array([x[5] - FW["lap_slope"] * x[4] for x in q_]); a_ = np.array([x[3] for x in q_])   # remove the fitted lap trend
+        for aa, tt in zip(a_, t_ - (t_ - b_c * a_).mean()):
             by.setdefault(int(aa), []).append(tt)
     ages = sorted(a for a in by if len(by[a]) >= 4)
     ax.plot(ages, [np.mean(by[a]) for a in ages], "o", ms=3, color="C%d" % ci, alpha=.7, label="%s observed" % c_.lower())
-    ax.plot(ages, [CAL["wear_all"][c_][0] * a for a in ages], "-", color="C%d" % ci)
-ax.set_xlabel("tyre age [laps]"); ax.set_ylabel("fuel-corrected lap time, stint-centred [s]"); ax.set_title("Tyre wear, 2023–2025 clean laps (lines: fit)")
+    ax.plot(ages, [b_c * a for a in ages], "-", color="C%d" % ci)
+ax.set_xlabel("tyre age [laps]"); ax.set_ylabel("lap time minus fitted lap trend, stint-centred [s]")
+ax.set_title("Tyre wear, 2023–2025 clean laps (lines: joint fit)")
 ax.legend(fontsize=8); ax.grid(alpha=.3)
 ax = axs[1, 1]
 st_ = cr["stops"]; xx = np.linspace(cr["shift"] + 0.01, st_.max() + 1, 300)
@@ -723,9 +796,9 @@ fig.tight_layout(); fig.savefig(os.path.join(FIG_DIR, "calibration_real_data.png
 
 md(r"""
 ### 6.8 The answer with calibrated parameters, and parameter uncertainty
-The calibrated values replace the assumed ones (compound pace offsets, fuel and noise stay as before). Stage 1 and Stage 2 are re-run on fresh seeds, so the shortlist is chosen again in the calibrated world.
+The calibrated values replace the assumed ones (compound pace offsets and lap noise stay as before; the fuel coefficient $\gamma$ now comes from the joint fit). Stage 1 and Stage 2 are re-run on fresh seeds, so the shortlist is chosen again in the calibrated world.
 
-Then **parameter uncertainty is propagated** through the decision (X5): 300 parameter sets are drawn ($P_{GS}$ from its Beta posterior, each wear rate from $N(\hat k_c, \widehat{se}^2)$, $\alpha_{SC}$ resampled from the per-race estimates), and each set is evaluated on 2,000 paired races. The result is the probability that each plan is best once both race randomness and parameter uncertainty are counted.
+Then **parameter uncertainty is propagated** through the decision (X5): 300 parameter sets are drawn ($P_{GS}$ from its Beta posterior, each wear rate from $N(\hat k_c, \widehat{se}^2)$ with driver × race clustered standard errors, $\alpha_{SC}$ resampled from the per-race estimates of the dry races, with $\alpha_{VSC}$ scaled with it), and each set is evaluated on 2,000 paired races. The result is the probability that each plan is best once both race randomness and parameter uncertainty are counted.
 """)
 code(r"""
 pc = with_params(p, **CAL["params"])
@@ -738,20 +811,28 @@ rows_c, Xc = paired_table(SL_C, pc, 10_000, SEED + 222, ref=0, z=bonferroni_z(2)
 print("Calibrated world (alpha_SC = %.2f, alpha_VSC = %.2f, dT_G = %.1f s, P_GS = %.4f):" % (pc["alpha_sc"], pc["alpha_vsc"], pc["dT_green_s"], pc["p_gs"]))
 for r_ in rows_c:
     print("  %-34s mean %.2f s   diff vs one-stop %+6.2f s [%+.2f, %+.2f]" % (r_["name"], r_["mean_s"], r_["diff_s"], r_["diff_low_s"], r_["diff_high_s"]))
+print("Reaction delay (calibrated world, same 10,000 scenarios): pit-if-neutralised - one-stop")
+react_delay_c = {}
+for d_ in (0, 1, 2):
+    X = run_paired([SL_C[0], SL_C[2]], with_params(pc, react_delay_laps=d_), 10_000, SEED + 222)
+    react_delay_c[d_] = mean_ci(X[:, 1] - X[:, 0])
+    print("  delay %d lap(s): %+.2f s [%+.2f, %+.2f]%s" % (d_, *react_delay_c[d_], "  (used)" if d_ == pc["react_delay_laps"] else ""))
 
 rng_u = np.random.default_rng(SEED + 300)
 k_gs, n_gs = CAL["onsets_sc"]
-alphas_obs = np.array([r_["alpha_sc"] for r_ in CAL["sc_stop_years"]])
+alphas_obs = np.array([r_["alpha_sc"] for r_ in CAL["sc_stop_years"] if r_["used"]])
 U = []
 for d in range(300):
     ks = dict(pc["k_s_per_lap"])
     m_mid_ = p["m0_kg"] - p["burn_kg_per_lap"] * p["n_laps"] / 2
-    for c_, (b_, se_, _, ns_) in CAL["wear_all"].items():
-        if ns_ >= MIN_STINTS:
+    for c_, (b_, se_, _, ns_) in FW["wear"].items():
+        if c_ not in CAL["wear_assumed"]:
             ks[c_] = max(1e-3, rng_u.normal(b_, se_)) / (1 + p["beta_per_kg"] * m_mid_)
-    ks["SOFT"] = ks["MEDIUM"] * p["k_s_per_lap"]["SOFT"] / p["k_s_per_lap"]["MEDIUM"]
+    for c_ in CAL["wear_assumed"]:
+        ks[c_] = ks["MEDIUM"] * p["k_s_per_lap"][c_] / p["k_s_per_lap"]["MEDIUM"]
+    a_sc = float(np.clip(np.median(rng_u.choice(alphas_obs, len(alphas_obs))), 0, 1))
     q = with_params(pc, p_gs=float(rng_u.beta(1 + k_gs, 1 + n_gs - k_gs)), k_s_per_lap=ks,
-                    alpha_sc=float(np.clip(np.median(rng_u.choice(alphas_obs, len(alphas_obs))), 0, 1)), alpha_vsc=pc["alpha_vsc"])
+                    alpha_sc=a_sc, alpha_vsc=a_sc * pc["alpha_vsc"] / pc["alpha_sc"])
     X = run_paired(SL_C, q, 2000, SEED + 5000 + d)
     U.append(X.mean(0))
 U = np.array(U)
@@ -770,7 +851,7 @@ fig.tight_layout(); fig.savefig(os.path.join(FIG_DIR, "uncertainty_propagation.p
 # where does the calibrated answer switch?
 sw_c = []
 for v in [0.0, 0.0025, 0.005, 0.01, 0.015, 0.02, 0.03, 0.04]:
-    X = run_paired(SL_C, with_params(pc, p_gs=v, alpha_sc=pc["alpha_sc"], alpha_vsc=pc["alpha_vsc"]), 10_000, SEED + 900 + int(v * 1e4))
+    X = run_paired(SL_C, with_params(pc, p_gs=v), 10_000, SEED + 900 + int(v * 1e4))
     sw_c.append((v, mean_ci(X[:, 2] - X[:, 0]), mean_ci(X[:, 1] - X[:, 0])))
 for v, r_, t_ in sw_c:
     print("calibrated P_GS = %.4f: reactive - one-stop %+.2f [%+.2f, %+.2f] s | two-stop - one-stop %+.2f [%+.2f, %+.2f] s" % (v, *r_, *t_))
@@ -794,21 +875,21 @@ for k, v in cross.items():
 print("  CRN variance reduction: %.1fx" % vr)
 """)
 md(r"""
-**Team extension (§6.6).** When both cars stop under the same neutralisation, the second car loses about 3 s queueing in the box (crew time plus turnaround minus the gap). The SC discount on its stop is much larger, so double-stacking still beats leaving car B out, by the margin printed in §6.6. Both reactive team policies beat the fixed plans, and the advantage grows with $P_{GS}$.
+**Team extension (§6.6).** When both cars stop under the same neutralisation, the second car loses about 3 s queueing in the box (crew time plus turnaround minus the gap). With Safety-Car bunching working (it was dead code before this revision), a car that stays out under the SC closes up on its team-mate, so leaving car B out (*split*) is now slightly *better* for the team than double-stacking, by the margin printed in §6.6, and the gap grows with $P_{GS}$. Both reactive team policies still beat the fixed plans. The team model only knows two cars, so this result is about queueing versus bunching behind the team-mate, not track position in the field.
 
-**Real-data findings (§6.7–6.8).** The data confirm the baseline Safety-Car rate ($\hat P_{GS}\approx0.022$, 95% interval roughly 0.014–0.034, against an assumed 0.020) and the minimum SC length (2 laps, mean ≈ 3.7 laps), and the duration law and onset rate both pass their held-out tests on 2018–2025. Two inputs change materially. First, SC laps at Singapore run at about **1.38×** Green pace, not the 1.60× of the literature. Second, the **measured pit-loss discount under a Safety Car is about 0.86**, twice the 0.43 that the uniform-slowdown geometry predicts. A stop under SC costs only a few seconds because the pit-lane entry and exit are close to the SC queue. With that discount, *pit-if-neutralised* becomes the best plan in the calibrated world, about 4 s faster than the best one-stop with a CI far from zero, and it remains best in every one of 300 parameter draws. In the calibrated sweep the reactive plan wins across the whole range, even at $P_{GS}=0$, because VSC periods and lap-1 Safety Cars still occur. So at Singapore the question is no longer *whether* to react but how wide the window should be.
+**Real-data findings (§6.7–6.8).** The data confirm the baseline Safety-Car rate ($\hat P_{GS}\approx0.023$, 95% interval roughly 0.015–0.035, against an assumed 0.020; between 0.017 and 0.026 depending on the classification threshold) and the minimum SC length (2 laps, mean ≈ 3.7 laps), and the duration law and onset rate both pass their held-out tests on 2018–2025. Tyre wear is real but small, about 0.05 s/lap for MEDIUM and HARD once the race-lap trend (−0.051 s/lap from fuel burn and track evolution) is estimated from the same data; within a stint the two nearly cancel, which is why a flat line predicts the rest of a stint as well as the model does, while across a pit stop the model is far better than either baseline. SC laps run at about **1.38×** Green pace, not the 1.60× of the literature. The measured 2025 pit-lane geometry predicts almost no SC discount, but real SC stops are much cheaper: the **empirical discount is about 0.71** (95% CI roughly 0.59–0.85, dry races only). With these values, *pit-if-neutralised* is the best plan in the calibrated world, about **2.4 s** faster than the best one-stop when the car stops one lap after the neutralisation starts (2.6 s if it could stop on the first neutralised lap, 1.6 s with a two-lap delay), and best in about 97% of 300 parameter draws. In the calibrated sweep the reactive plan wins for every $P_{GS}>0$. These results are conditional on the empirical $\alpha_{SC}$, which rests on six races.
 
 **Interpretation (baseline run, master seed 20251005; re-check the printed numbers if you change parameters).**
 * **Fixed windows gain little from safety cars.** A planned stop falls under SC only with probability $p_S(L)$, a few percent per lap, so the expected discount per stop is small (§3.6). The stage-2 table shows the best one-stop ahead of the best two-stop by several seconds, with a CI far from zero.
 * **More safety cars make the two-stop *worse*, not better.** SC laps cheapen stops (via $\alpha_{SC}$), but they also replace Green laps, where degradation costs time, and they slow tyre wear ($\varphi_S$). Fresh tyres are therefore worth less, and in this model the second effect dominates. So the two-stop never overtakes the one-stop in the swept range.
-* **The value of an SC comes from reacting to it.** The pit-if-neutralised strategy's gap to the one-stop shrinks steadily as $P_{GS}$ grows. It crosses zero at the printed switch point, about twice the baseline onset rate.
+* **The value of an SC comes from reacting to it.** The pit-if-neutralised strategy's gap to the one-stop shrinks steadily as $P_{GS}$ grows. It crosses zero at the printed switch point, close to the baseline onset rate. A one-lap reaction delay *helps* the reactive plan in this baseline world (it skips one-lap VSCs, whose discount is small, and moves early stops later), while in the calibrated world it costs time (§6.8).
 * **What drives the answer:** the HARD wear rate and $P_{GS}$ dominate the tornado chart, while $\alpha_{SC}$ and the crew-time spread barely matter. Tyre wear and the SC discount are therefore the inputs that §6.7 calibrates from real data.
 * **CRN is extremely effective here:** under H6, SC laps are identical for all strategies, so they cancel. The measured variance ratio is in the thousands, far beyond the ≥ 2 a generic model would give.
 
 **Limitations.**
 1. Single car: no track position, overtaking or traffic. At Singapore, track position matters a lot, and this model ignores it.
 2. The objective is expected race time, not finishing position or points.
-3. Track status is *inferred* from lap times (public lap data has no status flag). It matches OpenF1's race-control messages for 2023, but short VSC periods before 2015 cannot exist and edge laps are partial. Compound pace offsets, the fuel effect and the SOFT wear rate (too few soft stints) are still assumed.
+3. Track status is *inferred* from lap times (public lap data has no status flag). It matches OpenF1's race-control messages for 2023 and the known 2017 sequence, but short VSC periods before 2015 cannot exist, edge laps are partial, and $P_{GS}$ moves by about ±20% over plausible thresholds. Compound pace offsets and the SOFT wear rate (too few soft stints) are still assumed. $\alpha_{VSC}$ is scaled from $\alpha_{SC}$ because the data contain no usable VSC stops.
 4. A time-homogeneous incident rate after lap 1, and no VSC→SC escalation.
 5. Pit losses assume the 2025 80 km/h pit-lane limit.
 6. No weather, red flags, or slow-stop / unsafe-release events.

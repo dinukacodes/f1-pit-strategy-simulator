@@ -24,8 +24,9 @@ Fresh tyres are faster, but changing them costs about 20 seconds driving through
 git clone https://github.com/dinukacodes/f1-pit-strategy-simulator.git
 cd f1-pit-strategy-simulator
 python -m venv .venv && source .venv/bin/activate        # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
+pip install -r requirements.txt                          # Python 3.11+; pins = the versions that made the committed outputs
 jupyter notebook notebook/f1-pit-strategy-simulator.ipynb  # Run all
+pip install -r requirements-dev.txt && pytest            # unit tests (also run in CI)
 ```
 
 ```python
@@ -34,7 +35,7 @@ import sys; sys.path.insert(0, "src")
 import f1sim as F
 p = F.default_params()
 plans = [F.strategy([34], ["HARD", "MEDIUM"]),                        # one-stop
-         F.strategy([28], ["MEDIUM", "HARD"], reactive_window=(12, 28))]  # pit if neutralised
+         F.strategy([26], ["MEDIUM", "HARD"], reactive_window=(12, 26))]  # pit if neutralised (one lap after it starts)
 X = F.run_paired(plans, p, n_reps=10_000, seed=1)                   # common random numbers
 print(F.mean_ci(X[:, 1] - X[:, 0]))                                 # paired difference, 95% CI
 ```
@@ -52,14 +53,15 @@ Full derivations are in **[THEORY.md](THEORY.md)**. In short:
 | Tyre wear (ODE, **RK4**) | $\dfrac{dw}{da}=k_c\,(1+\beta m)\,(1+\eta w)\,\varphi(s)$, with an exact solution used as the RK4 reference |
 | Lap time | Green: $t_\ell=t_0+\Delta_c+w_\ell+\gamma m(\ell)+\sigma\varepsilon_\ell$. Neutralised: $t_\ell=k_s t_0$ |
 | Track status (**Markov chain**) | phase-type chain $\{G,V,SC_1..SC_m,SC^+\}$, minimum SC length $m$, $E[D]=m+\frac{p_{SS}}{1-p_{SS}}$ |
-| Pit loss (geometry) | $(1-\alpha_s)\Delta T_G+C$, with $\alpha_s=(k_s-1)T_{bypass}/\Delta T_G$ and crew time $C=c_0+e^{\mu+\sigma Z}$ |
+| Pit loss | $(1-\alpha_s)\Delta T_G+C$, with crew time $C=c_0+e^{\mu+\sigma Z}$; baseline $\alpha_s=(k_s-1)T_{bypass}/\Delta T_G$ from geometry, calibrated $\alpha_{SC}$ measured from real SC stops |
+| Reacting to a neutralisation | stop `react_delay_laps` = 1 lap after the first VSC/SC lap, if the track is still neutralised |
 | Variates | Box–Muller normals; inverse transform for the lognormal and the Markov rows |
 | **Monte Carlo** | common random numbers (one stream per source), two-stage screening, Bonferroni CIs |
-| Team model (**discrete-event simulation**) | event list with `LINE`, `BOX_ARRIVE` and `BOX_DONE`; FIFO pit box; no passing; SC bunching |
+| Team model (**discrete-event simulation**) | event list with `LINE`, `BOX_ARRIVE` and `BOX_DONE`; FIFO pit box; no passing; SC bunching of pre-existing gaps |
 
 ## Verification
 
-Every check in the notebook ends in an `assert`, so *Run all* fails loudly. The checks include: RK4 vs the closed-form solution ($<10^{-8}$ s) with measured orders 1, 2 and 4 for Euler, RK2 and RK4; a deterministic benchmark against the derived optimum $L^*$; Markov-chain stationarity, the renewal-reward law and the SC-duration law; KS tests of the samplers; Monte Carlo error falling as $N^{-1/2}$; exact reduction of the two-car model to the single-car one; and the JavaScript port against Python on the same random numbers.
+Every check in the notebook ends in an `assert`, so *Run all* fails loudly. The engine and calibration also have a `pytest` suite (`tests/`), and GitHub Actions runs it, executes the whole notebook, checks the JavaScript port against Python on identical random numbers and rebuilds `docs/` on every push. The checks include: RK4 vs the closed-form solution ($<10^{-8}$ s) with measured orders 1, 2 and 4 for Euler, RK2 and RK4; a deterministic benchmark against the derived optimum $L^*$; Markov-chain stationarity, the renewal-reward law and the SC-duration law; KS tests of the samplers; Monte Carlo error falling as $N^{-1/2}$; exact reduction of the two-car model to the single-car one; and the JavaScript port against Python on the same random numbers.
 
 The strongest single check is an **independent exact computation**: the expected paired difference between two strategies is computed from matrix powers of the Markov chain alone, and the Monte Carlo must reproduce it across the whole range of $P_{GS}$.
 
@@ -76,21 +78,22 @@ This project applies **numerical solution of ordinary differential equations** (
 | Strategy | vs best one-stop (HARD→MEDIUM, lap 34) |
 |---|---|
 | Two-stop MEDIUM→HARD→SOFT (laps 19, 46) | **+7.54 s** [+7.44, +7.65], slower |
-| Pit-if-neutralised MEDIUM→HARD (plan lap 28, box at the first SC/VSC from lap 12) | **+0.50 s** [+0.40, +0.61], slower |
+| Pit-if-neutralised MEDIUM→HARD (plan lap 26, box one lap after an SC/VSC starts, from lap 12) | **+0.17 s** [+0.08, +0.27], slower |
 
-* More Safety Cars make the two-stop **worse**, not better. SC laps replace the Green laps on which worn tyres cost time, and tyres barely wear behind the SC. The pit-if-neutralised plan overtakes the one-stop at **$P_{GS}\approx0.042$**, about twice the baseline rate.
+* More Safety Cars make the two-stop **worse**, not better. SC laps replace the Green laps on which worn tyres cost time, and tyres barely wear behind the SC. The pit-if-neutralised plan overtakes the one-stop at **$P_{GS}\approx0.023$**, close to the baseline rate.
 * CRN reduces the variance of the paired difference by about **5,000×**, because SC laps cancel exactly between strategies.
 
 **Calibrated on real data** (16 Singapore races, 2008–2025; notebook §6.7–6.8, figure below):
 
-* The data confirm the SC onset rate: $\hat P_{GS}=0.022$, 95% interval [0.014, 0.034]. SCs last at least 2 laps, 3.7 on average, and 3 of 16 races had a lap-1 SC.
-* Two inputs change materially. SC laps run at **1.38×** Green pace, not 1.60×. The measured **pit-loss discount under an SC is 0.86**, twice the 0.43 that uniform-slowdown geometry predicts.
-* With these values, **pit-if-neutralised becomes the best plan, about 4.0 s faster than the best one-stop**. It wins at every $P_{GS}$ tested, even 0, because VSCs and lap-1 SCs still happen. It stays best in **all 300** parameter draws from the data-based uncertainty.
-* **Held-out validation:** wear rates fitted on 2023–24 predict 2025 stints with RMSE 1.22 s, against 1.49 s with no wear model. The SC-duration law fitted on 2008–17 passes on 2018–25 (KS p = 0.71). The 2008–17 onset rate predicts 8.1 SCs for 2018–25, and 6 were observed (p = 0.60).
+* The data confirm the SC onset rate: $\hat P_{GS}=0.023$, 95% interval [0.015, 0.035] (0.017–0.026 across plausible classification thresholds). SCs last at least 2 laps, 3.7 on average, and 3 of 16 races had a lap-1 SC.
+* **Tyre wear and fuel are estimated together** (driver × race fixed effects: tyre age resets at a stop, the race lap does not). The race-lap trend is −0.051 s/lap and wear is about **0.052 s/lap (MEDIUM) and 0.053 s/lap (HARD)**, with driver × race clustered SEs of about 0.006. The SOFT rate is still assumed (21 stints).
+* SC laps run at **1.38×** Green pace, not 1.60×. The measured 2025 pit lane (21.4 s drive-through, 24.1 s with the stop) implies almost no geometric SC discount, but real SC stops are much cheaper: the **empirical discount is 0.71** [0.59, 0.85] (six dry races, values in [0, 1]).
+* With these values, **pit-if-neutralised is the best plan, about 2.4 s faster than the best one-stop** [2.3, 2.5] with a one-lap reaction delay (2.6 s with none, 1.6 s with two laps). It wins at every $P_{GS}>0$ and is best in **97%** of 300 parameter draws.
+* **Held-out validation (raw lap times, fit 2023–24, test 2025):** across a pit stop the model predicts the lap-time jump with RMSE 1.17 s, against 2.00 s for a flat line and 1.73 s for fuel only, and it wins in every leave-one-season-out split. Within a stint, fuel gain and wear cancel, so a flat line does as well or better (1.14 s vs 1.25 s). The SC-duration law fitted on 2008–17 passes on 2018–25 (KS p = 0.74). The 2008–17 onset rate predicts 8.7 SCs for 2018–25, and 6 were observed (p = 0.50).
 
 ![Calibration](figures/calibration_real_data.png)
 
-**Team extension:** when both cars stop under the same neutralisation, the second car queues for about 3 s. Double-stacking is still better for the team than leaving car B out, by 0.29 s [0.20, 0.38] per race at the baseline rate. Both reactive team policies beat fixed plans by 2–3 s.
+**Team extension:** when both cars stop under the same neutralisation, the second car queues for about 3.3 s. With Safety-Car bunching working, leaving car B out is now slightly better for the team than double-stacking, by 0.37 s [0.27, 0.48] per race at the baseline rate. Both reactive team policies beat fixed plans by about 2–2.5 s at the baseline rate.
 
 ![Team model](figures/team_double_stack.png)
 
@@ -99,7 +102,7 @@ This project applies **numerical solution of ordinary differential equations** (
 
 ### Limitations
 
-Single objective (expected race time, not position); no full-field traffic (the team model covers team-mates only); track status inferred from lap times, since the public data has no status flag; compound pace offsets, the fuel effect and the SOFT wear rate are still assumed; the 2025 pit-lane speed applies throughout; no weather or red flags.
+Single objective (expected race time, not position); no full-field traffic (the team model covers team-mates only); track status inferred from lap times, since the public data has no status flag; compound pace offsets and the SOFT wear rate are still assumed; the SC discount $\alpha_{SC}$ is empirical and rests on six races, and $\alpha_{VSC}$ is scaled from it; the 2025 pit-lane speed applies throughout; no weather or red flags.
 
 ### Future work
 
