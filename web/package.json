@@ -1,0 +1,13 @@
+{
+  "name": "pitstop-strategy-lab",
+  "private": true,
+  "description": "Build and port-verification tools for the web demo (writes ../docs).",
+  "scripts": {
+    "build": "node tools/build.js",
+    "verify": "node tools/verify_port.js"
+  },
+  "devDependencies": {
+    "esbuild": "0.24.0",
+    "katex": "0.16.11"
+  }
+}

@@ -32,32 +32,52 @@
   function tyreBadge(c) { return '<span class="tyre" style="--tc:' + TYRE[c] + '">' + c[0] + "</span>"; }
   function prettyName(s) {
     const comps = s.compounds.map(c => c[0]).join("→");
-    if (s.reactive_window) return "Pit-if-neutralised " + comps + " (plan lap " + s.pit_laps[0] + ", box at first VSC/SC from lap " + s.reactive_window[0] + ")";
+    if (s.reactive_window) return "Pit-if-neutralised " + comps + " (plan lap " + s.pit_laps[0] + ", box at a VSC/SC from lap " + s.reactive_window[0] + ", one lap after it starts)";
     return (s.pit_laps.length === 1 ? "One-stop " : s.pit_laps.length === 2 ? "Two-stop " : "Three-stop ") + comps + " (lap" + (s.pit_laps.length > 1 ? "s " : " ") + s.pit_laps.join(" & ") + ")";
   }
   const SHORT = NB.shortlist.map(s => { const x = F1.strategy(s.pit_laps, s.compounds, s.reactive_window); x.label = prettyName(x); return x; });
   SHORT[0].short = "One-stop"; SHORT[1].short = "Two-stop"; SHORT[2].short = "Pit-if-neutralised";
 
+  // Every chart is a canvas: give each a text alternative before it is first drawn
+  // (plot() replaces it with a data summary and a hidden data table once it draws).
+  document.querySelectorAll("canvas").forEach((c) => {
+    if (c.getAttribute("aria-label")) return;
+    const fig = c.closest("figure"), cap = fig && fig.querySelector("figcaption"), h = !cap && c.closest(".card") && c.closest(".card").querySelector("h3, h4");
+    c.setAttribute("role", "img");
+    c.setAttribute("aria-label", "Chart: " + ((cap || h) ? (cap || h).textContent.trim() : c.id) + " (data table follows once drawn)");
+  });
+
   // ------------------------------------------------------------ MC client (worker + fallback)
   const MC = (function () {
-    let worker = null, seq = 0; const handlers = {};
+    let worker = null, seq = 0; const handlers = {}, jobs = {};
     try {
       if (location.protocol === "file:") throw new Error("workers are blocked on file:// pages; run on the main thread");
       worker = new Worker("js/worker.js");
-      worker.onmessage = (e) => { const h = handlers[e.data.id]; if (h) { h(e.data.state); if (e.data.state.finished) delete handlers[e.data.id]; } };
-      worker.onerror = () => { worker = null; };
+      worker.onmessage = (e) => { const h = handlers[e.data.id]; if (h) { h(e.data.state); if (e.data.state.finished) { delete handlers[e.data.id]; delete jobs[e.data.id]; } } };
+      worker.onerror = () => {
+        // the worker died: re-run every in-flight job on the main thread so no panel is left waiting
+        try { worker.terminate(); } catch (e) { /* already gone */ }
+        worker = null;
+        Object.keys(jobs).forEach((id) => {
+          const j = jobs[id], h = handlers[id]; delete jobs[id]; delete handlers[id];
+          if (j.cmd === "run" && h) j.cancelRef.cancel = window.runMC(j.job, h, (fn) => setTimeout(fn, 0));
+          else if (j.cmd === "checks" && h) checks(j.nb, h);
+        });
+      };
     } catch (e) { worker = null; }
     function checks(NB, onMsg) {
       const id = ++seq;
-      if (worker) { handlers[id] = (st) => onMsg(st); worker.postMessage({ cmd: "checks", id, nb: NB }); return; }
+      if (worker) { handlers[id] = (st) => onMsg(st); jobs[id] = { cmd: "checks", nb: NB }; worker.postMessage({ cmd: "checks", id, nb: NB }); return; }
       const list = window.makeChecks(F1, NB); onMsg({ titles: list.map(c => c[0]) });
       let i = 0; (function next() { if (i >= list.length) return; let ok, msg; try { [ok, msg] = list[i][1](); } catch (e) { ok = false; msg = String(e); } onMsg({ i, ok, msg }); i++; setTimeout(next, 0); })();
     }
     function run(job, onProgress) {
       const id = ++seq;
       if (worker) {
-        handlers[id] = onProgress; worker.postMessage({ cmd: "run", id, job: JSON.parse(JSON.stringify(job)) });
-        return () => { delete handlers[id]; if (worker) worker.postMessage({ cmd: "cancel", id }); };
+        const cancelRef = { cancel: null };
+        handlers[id] = onProgress; jobs[id] = { cmd: "run", job, cancelRef };
+        worker.postMessage({ cmd: "run", id, job: JSON.parse(JSON.stringify(job)) });
+        return () => { delete handlers[id]; delete jobs[id]; if (cancelRef.cancel) cancelRef.cancel(); if (worker) worker.postMessage({ cmd: "cancel", id }); };
       }
       return window.runMC(job, onProgress, (fn) => setTimeout(fn, 0));
     }
@@ -69,6 +89,21 @@
     container.innerHTML = ""; container.style.gridTemplateColumns = "repeat(" + n + ", 1fr)";
     const cells = []; for (let i = 0; i < n; i++) { const c = el("i"); if (cls) c.className = cls(i); container.appendChild(c); cells.push(c); }
     return cells;
+  }
+  /** Keyboard access for a row of clickable cells: one tab stop, arrow keys / Home / End move, Enter or Space activates. */
+  function keyboardCells(container, cells, label) {
+    container.setAttribute("role", "toolbar"); container.setAttribute("aria-label", label);
+    cells.forEach((c, i) => {
+      c.setAttribute("role", "button"); c.setAttribute("aria-label", c.title || "lap " + (i + 1)); c.tabIndex = i === 0 ? 0 : -1;
+      c.addEventListener("keydown", (e) => {
+        let k = null;
+        if (e.key === "ArrowRight") k = Math.min(cells.length - 1, i + 1); else if (e.key === "ArrowLeft") k = Math.max(0, i - 1);
+        else if (e.key === "Home") k = 0; else if (e.key === "End") k = cells.length - 1;
+        else if (e.key === "Enter" || e.key === " ") { e.preventDefault(); c.click(); return; }
+        if (k === null) return;
+        e.preventDefault(); cells.forEach(x => { x.tabIndex = -1; }); cells[k].tabIndex = 0; cells[k].focus();
+      });
+    });
   }
   function statusRects(status, y0, y1) {
     const items = [];
@@ -169,6 +204,7 @@
           cell.title = ri === 0 ? "Lap " + (i + 1) + ": click to cycle Green → VSC → SC" : "Lap " + (i + 1) + ": click to move " + strats[ri - 1].short + "'s nearest stop here";
           cell.addEventListener("click", () => { stop(); ri === 0 ? paint(i) : moveStop(ri - 1, i + 1); });
         });
+        keyboardCells(c, rc, ri === 0 ? "track status per lap (Enter cycles Green, VSC, SC)" : strats[ri - 1].short + " stints per lap (Enter moves the nearest stop)");
       });
     }
     function paint(i) { script = status.slice(); script[i] = (script[i] + 1) % 3; simulate(); }
@@ -178,7 +214,7 @@
       laps[k] = L;
       const rw = s.reactive_window ? [Math.min(s.reactive_window[0], L), L] : null;
       const ns = F1.strategy(laps, s.compounds, rw);
-      if (F1.validateStrategy(ns, p)) return;
+      if (F1.strategyError(ns, p)) return;
       ns.short = s.short; ns.label = prettyName(ns); strats[j] = ns; simulate();
     }
     function setLap(L) {
@@ -515,22 +551,25 @@
         box.appendChild(row);
       });
     }
+    // "M-H-S", "MHS", "m h s" and "M,H,S" all mean the same; every edit writes back the hyphenated form
+    function tyreLetters(str) { return String(str).toUpperCase().split(/[^SMH]+|(?=[SMH])/).filter(Boolean).map(c => c[0]); }
     function parse(r) {
       const laps = r.laps.split(/[ ,;]+/).filter(Boolean).map(Number);
       const map = { S: "SOFT", M: "MEDIUM", H: "HARD" };
-      const tyres = r.tyres.toUpperCase().split(/[^SMH]+|(?=[SMH])/).filter(Boolean).map(c => map[c[0]]);
+      const tyres = tyreLetters(r.tyres).map(c => map[c]);
       const rw = r.react ? [+r.react, laps[0]] : null;
       const s = F1.strategy(laps, tyres, rw);
-      return { s, laps, tyres, err: laps.some(isNaN) ? "pit laps must be numbers" : F1.validateStrategy(s, P0) };
+      return { s, laps, tyres, err: laps.some(isNaN) ? "pit laps must be numbers" : F1.strategyError(s, P0) };
     }
     // ---- strategy rows with a draggable stint bar
     function buildStrats() {
       const b = $("#lab-strats"); b.innerHTML = "";
       strats.forEach((r, j) => {
         const row = el("div", { class: "srow", style: "--c:" + SCOL[j % 4] });
-        row.innerHTML = '<span class="dot"></span><div class="body"><div class="fields">' + (j === 0 ? "<b>ref</b>" : "<b>#" + (j + 1) + "</b>") + ' pit laps <input type="text" data-k="laps" value="' + r.laps + '"> tyres <input type="text" data-k="tyres" value="' + r.tyres + '" style="width:5.5em"> <span title="If a VSC or Safety Car starts on or after this lap (and before the planned stop), box straight away">box at first VSC/SC from lap</span> <input type="text" data-k="react" value="' + r.react + '" placeholder="off" style="width:3.2em"></div>' +
-          '<div class="stintbar" title="drag pit markers · click a stint to change tyre · double-click to add a stop"></div><div class="fields"><span class="err"></span></div></div>' +
-          (strats.length > 2 ? '<button class="xbtn" title="remove">×</button>' : "<span></span>");
+        row.innerHTML = '<span class="dot"></span><div class="body"><div class="fields">' + (j === 0 ? "<b>ref</b>" : "<b>#" + (j + 1) + "</b>") + ' <label>pit laps <input type="text" data-k="laps"></label> <label>tyres <input type="text" data-k="tyres" style="width:5.5em"></label> <label><span title="If a VSC or Safety Car is running on or after this lap (and before the planned stop), box one lap later if it is still running">box at VSC/SC from lap</span> <input type="text" data-k="react" placeholder="off" style="width:3.2em"></label></div>' +
+          '<div class="stintbar" title="drag pit markers · click a stint to change tyre · double-click empty space to add a stop, a marker to remove it · keyboard: arrows move a focused marker, Delete removes it"></div><div class="fields"><span class="err" aria-live="polite"></span></div></div>' +
+          (strats.length > 2 ? '<button class="xbtn" title="remove strategy" aria-label="remove strategy #' + (j + 1) + '">×</button>' : "<span></span>");
+        sync(row, r);                                    // values set as properties, never concatenated into HTML
         row.querySelectorAll("input").forEach(inp => inp.addEventListener("input", () => { r[inp.dataset.k] = inp.value.trim(); refresh(row, r); schedule(); }));
         const x = $(".xbtn", row); if (x) x.addEventListener("click", () => { strats.splice(j, 1); buildStrats(); schedule(); });
         refresh(row, r); b.appendChild(row);
@@ -548,32 +587,60 @@
       const pct = (l) => (100 * l / N) + "%", edges = [0].concat(laps, [N]);
       if (r.react && !isNaN(+r.react) && laps[0] >= +r.react) { const w = el("div", { class: "win", title: "pit-if-neutralised window" }); w.style.left = pct(+r.react - 1); w.style.width = pct(laps[0] - +r.react + 1); bar.appendChild(w); }
       tyres.forEach((t, k) => {
-        const s = el("div", { class: "stint", title: t + ": click to change tyre" }, LET[t]); s.style.left = pct(edges[k]); s.style.width = "calc(" + pct(edges[k + 1] - edges[k]) + " - 2px)"; s.style.background = TYRE[t];
-        s.addEventListener("click", () => { const a = r.tyres.toUpperCase().split(/[^SMH]+|(?=[SMH])/).filter(Boolean).map(c => c[0]); a[k] = NEXT[a[k]]; r.tyres = a.join("-"); sync(row, r); refresh(row, r); schedule(); });
+        const s = el("div", { class: "stint", title: t + ": click to change tyre", role: "button", tabindex: "0", "aria-label": "stint " + (k + 1) + ": " + t + ", laps " + (edges[k] + 1) + " to " + edges[k + 1] + ". Press Enter to change tyre" }, LET[t]); s.style.left = pct(edges[k]); s.style.width = "calc(" + pct(edges[k + 1] - edges[k]) + " - 2px)"; s.style.background = TYRE[t];
+        const cycle = () => { const a = tyreLetters(r.tyres); a[k] = NEXT[a[k]]; r.tyres = a.join("-"); sync(row, r); refresh(row, r); schedule(); const f = row.querySelectorAll(".stint")[k]; if (f) f.focus(); };
+        s.addEventListener("click", cycle);
+        s.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); cycle(); } });
         bar.appendChild(s);
       });
+      const removeStop = (k) => {
+        if (laps.length < 2) return false;               // keep at least one stop (two compounds are mandatory)
+        laps.splice(k, 1); const t = tyreLetters(r.tyres); t.splice(k + 1, 1);
+        r.laps = laps.join(","); r.tyres = t.join("-"); sync(row, r); refresh(row, r); schedule(); return true;
+      };
+      const lo_ = (k) => (k ? laps[k - 1] + 1 : 1), hi_ = (k) => (k < laps.length - 1 ? laps[k + 1] - 1 : N - 1);
+      const setLap = (k, v, pin) => {
+        laps[k] = v; r.laps = laps.join(",");
+        if (k === 0 && r.react && +r.react > v) r.react = String(v);
+        pin.style.left = pct(v); $("span", pin).textContent = v; pin.setAttribute("aria-valuenow", v); sync(row, r); schedule();
+      };
       laps.forEach((L, k) => {
-        const pin = el("div", { class: "pin", title: "lap " + L + ": drag to move, double-click to remove" }, "<span>" + L + "</span>"); pin.style.left = pct(L);
+        const pin = el("div", { class: "pin", title: "lap " + L + ": drag to move, double-click to remove", role: "slider", tabindex: "0",
+          "aria-label": "pit stop " + (k + 1) + " (arrows move, Delete removes)", "aria-valuemin": String(lo_(k)), "aria-valuemax": String(hi_(k)), "aria-valuenow": String(L) }, "<span>" + L + "</span>");
+        pin.style.left = pct(L);
         pin.addEventListener("pointerdown", (e) => {
           e.preventDefault(); pin.setPointerCapture(e.pointerId);
-          const rect = bar.getBoundingClientRect(), lo = k ? laps[k - 1] + 1 : 1, hi = k < laps.length - 1 ? laps[k + 1] - 1 : N - 1;
+          const rect = bar.getBoundingClientRect(), lo = lo_(k), hi = hi_(k);
+          let moved = false;
           const move = (ev) => {
             const v = Math.max(lo, Math.min(hi, Math.round((ev.clientX - rect.left) / rect.width * N)));
-            if (v === laps[k]) return; laps[k] = v; r.laps = laps.join(",");
-            if (k === 0 && r.react && +r.react > v) r.react = String(v);
-            pin.style.left = pct(v); $("span", pin).textContent = v; sync(row, r); schedule();
+            if (v === laps[k]) return; moved = true; setLap(k, v, pin);
           };
-          const up = () => { pin.removeEventListener("pointermove", move); pin.removeEventListener("pointerup", up); refresh(row, r); };
+          const up = () => {
+            pin.removeEventListener("pointermove", move); pin.removeEventListener("pointerup", up);
+            // A double-click is detected here, because rebuilding the bar after a drag would
+            // replace the pin between the two clicks and the browser's dblclick would never fire.
+            const now = performance.now(), tap = r._tap;
+            if (!moved && tap && tap.k === k && now - tap.t < 450) { r._tap = null; removeStop(k); return; }
+            r._tap = moved ? null : { k, t: now };
+            if (moved) refresh(row, r);
+          };
           pin.addEventListener("pointermove", move); pin.addEventListener("pointerup", up);
         });
-        pin.addEventListener("dblclick", (e) => { e.stopPropagation(); if (laps.length < 2) return; laps.splice(k, 1); const t = r.tyres.split("-"); t.splice(k + 1, 1); r.laps = laps.join(","); r.tyres = t.join("-"); sync(row, r); refresh(row, r); schedule(); });
+        pin.addEventListener("dblclick", (e) => e.stopPropagation());   // handled in pointerup; don't add a stop here
+        pin.addEventListener("keydown", (e) => {
+          const step = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1, PageDown: -5, PageUp: 5 }[e.key];
+          if (step) { e.preventDefault(); const v = Math.max(lo_(k), Math.min(hi_(k), laps[k] + step)); if (v !== laps[k]) setLap(k, v, pin); return; }
+          if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); if (removeStop(k)) { const p0 = row.querySelector(".pin"); if (p0) p0.focus(); } }
+        });
+        pin.addEventListener("blur", () => { if (+pin.getAttribute("aria-valuenow") !== L) refresh(row, r); });
         bar.appendChild(pin);
       });
       bar.ondblclick = (e) => {
         if (e.target.closest(".pin") || laps.length >= 3) return;
         const rect = bar.getBoundingClientRect(), v = Math.max(1, Math.min(N - 1, Math.round((e.clientX - rect.left) / rect.width * N)));
         if (laps.includes(v)) return;
-        const all = laps.concat([v]).sort((a, b) => a - b), k = all.indexOf(v), t = r.tyres.split("-");
+        const all = laps.concat([v]).sort((a, b) => a - b), k = all.indexOf(v), t = tyreLetters(r.tyres);
         t.splice(k + 1, 0, t[k] === "H" ? "M" : "H"); r.laps = all.join(","); r.tyres = t.join("-"); sync(row, r); refresh(row, r); schedule();
       };
     }
@@ -600,7 +667,7 @@
             (j ? '<span class="d">' + fx(d.mean) + " s <small>[" + fx(d.mean - h) + ", " + fx(d.mean + h) + "]</small></span>" : "<span class=\"d\">0 by definition</span>") + "</div>" +
             '<div class="row small2"><span>' + prettyName(s).replace(/^[^(]*\(/, "(") + "</span><span>1st stop under VSC/SC: " + (100 * st.pitNeutral[j]).toFixed(1) + "%</span></div></div>";
         });
-        $("#lab-table").innerHTML = html;
+        $("#lab-table").innerHTML = html; $("#lab-table").setAttribute("aria-busy", st.finished ? "false" : "true");
         $("#lab-count").textContent = st.done.toLocaleString() + " / " + st.n.toLocaleString() + " races · z = " + z.toFixed(3);
         lastAnswer = { st, z, n: st.n, S };
         if (st.finished && MX) MX.answerReady();
@@ -688,7 +755,11 @@
       function setPlaying(v) { playing = v; $("#mx-play").textContent = v ? "❚❚ Pause" : "▶ Play this step"; if (!v) stopAnim(); }
       function drawSteps() {
         sbox.innerHTML = STEPS.map((s, k) => '<li class="' + (k === step ? "on" : k < step ? "done" : "") + '" data-k="' + k + '"><span class="n">' + (k + 1) + "</span><span><b>" + s[0] + "</b><small>" + s[1] + "</small></span></li>").join("");
-        sbox.querySelectorAll("li").forEach(li => li.addEventListener("click", () => go(+li.dataset.k)));
+        sbox.querySelectorAll("li").forEach(li => {
+          li.tabIndex = 0; li.setAttribute("role", "button"); if (+li.dataset.k === step) li.setAttribute("aria-current", "step");
+          li.addEventListener("click", () => go(+li.dataset.k));
+          li.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(+li.dataset.k); } });
+        });
         $("#mx-prev").disabled = step === 0; $("#mx-next").disabled = step === STEPS.length - 1;
       }
       function go(k) { setPlaying(false); step = Math.max(0, Math.min(STEPS.length - 1, k)); if (step === 2) lapCur = 1; if (step === 4) mc = null; drawSteps(); render(); }

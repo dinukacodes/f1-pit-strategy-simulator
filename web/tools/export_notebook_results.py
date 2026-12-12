@@ -52,12 +52,22 @@ pd_ = linear_params(p); pd_.update(random=False, p_gv=0.0, p_gs=0.0, p_lap1_sc=0
 out['L_star']=optimal_one_stop_lap("MEDIUM","HARD",pd_)
 out['det_bench']={L: simulate_race(strategy([L], ["MEDIUM", "HARD"]), pd_, 0)["total_time"] for L in range(8,55)}
 json.dump(out, open(os.path.join(os.path.dirname(__file__), '..', 'site', 'data', 'notebook_results.json'),'w'), indent=1)
-# CRN scenario fixture for exact JS test
+# CRN scenario fixture for the exact JS test (same random numbers in both implementations)
 scen=draw_scenarios(300,p,SEED)
-tests=[strategy([34],["HARD","MEDIUM"]),strategy([19,46],["MEDIUM","HARD","SOFT"]),strategy([28],["MEDIUM","HARD"],reactive_window=(12,28))]
-fx=dict(status=scen['status'].tolist(), z_lap=scen['z_lap'].tolist(), z_crew=scen['z_crew'].tolist(),
-  strategies=[dict(pit_laps=s['pit_laps'],compounds=s['compounds'],reactive_window=s['reactive_window']) for s in tests],
-  totals=[simulate_scenarios(s,p,scen).tolist() for s in tests])
+tests=[strategy([34],["HARD","MEDIUM"]),strategy([19,46],["MEDIUM","HARD","SOFT"]),strategy([28],["MEDIUM","HARD"],reactive_window=(12,28)),
+       strategy([15,30,45],["SOFT","MEDIUM","HARD","MEDIUM"]),strategy([40],["HARD","SOFT"],reactive_window=(5,40))]
+variants=[{}, {"react_delay_laps":0}, {"react_delay_laps":2}, {"alpha_sc":0.71,"alpha_vsc":0.52,"t_pit_s":21.4,"t_bypass_s":1.0}]
+cases=[]
+for v in variants:
+    q=with_params(p,**v)
+    for s in tests:
+        cases.append(dict(changes=v, strategy=dict(pit_laps=s['pit_laps'],compounds=s['compounds'],reactive_window=s['reactive_window']),
+                          totals=simulate_scenarios(s,q,scen).tolist()))
+legality=[strategy([26],["HARD","HARD"]),strategy([70],["SOFT","HARD"]),strategy([61],["SOFT","HARD"]),strategy([62],["SOFT","HARD"]),
+          strategy([],["HARD"]),strategy([10,20,30,40],["SOFT","MEDIUM","HARD","MEDIUM","HARD"]),strategy([15,30,45],["SOFT","MEDIUM","HARD","MEDIUM"]),
+          strategy([30,20],["SOFT","MEDIUM","HARD"]),strategy([30],["SOFT","HARD"],reactive_window=(10,31)),strategy([30],["SOFT","HARD"],reactive_window=(10,30))]
+fx=dict(status=scen['status'].tolist(), z_lap=scen['z_lap'].tolist(), z_crew=scen['z_crew'].tolist(), cases=cases,
+        legality=[dict(pit_laps=s['pit_laps'],compounds=s['compounds'],reactive_window=s['reactive_window'],valid=validate_strategy(s,p)) for s in legality])
 json.dump(fx, open(os.path.join(os.path.dirname(__file__), 'python_fixture.json'),'w'))
 print(json.dumps({k:out[k] for k in ['stage2','crn_ratio','shortlist']},indent=1))
 for r in sw: print(r)

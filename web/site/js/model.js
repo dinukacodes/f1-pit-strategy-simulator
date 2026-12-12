@@ -30,24 +30,34 @@
       p_gv: 0.012, p_gs: 0.020, p_lap1_sc: 0.15, p_vv: 0.60, sc_min_laps: 3, p_ss: 0.50,
       t_pit_s: 36.0, t_bypass_s: 15.0,
       crew_shift_s: 2.0, crew_mu: -0.51, crew_sigma: 0.50,
+      react_delay_laps: 1, alpha_mode: "geometry",
       random: true,
     });
   }
 
+  // Mirrors derive_alphas / with_params in f1sim.py: dT_G is always re-derived,
+  // alphas follow the geometry unless alpha_mode === "fixed", and must lie in [0, 1].
   function deriveAlphas(p) {
     const d = p.t_pit_s - p.t_bypass_s;
     if (!(d > 0)) throw new Error("pit lane must be slower than the track");
     p.dT_green_s = d;
-    p.alpha_vsc = (p.k_vsc - 1) * p.t_bypass_s / d;
-    p.alpha_sc = (p.k_sc - 1) * p.t_bypass_s / d;
+    if ((p.alpha_mode || "geometry") === "geometry") {
+      p.alpha_vsc = (p.k_vsc - 1) * p.t_bypass_s / d;
+      p.alpha_sc = (p.k_sc - 1) * p.t_bypass_s / d;
+    }
+    for (const k of ["alpha_vsc", "alpha_sc"]) if (!(p[k] >= 0 && p[k] <= 1)) throw new Error(k + " = " + p[k] + " is outside [0, 1]");
     return p;
   }
 
   function withParams(p, changes) {
+    changes = changes || {};
+    const unknown = Object.keys(changes).filter(k => !(k in p));
+    if (unknown.length) throw new Error("unknown parameter(s): " + unknown.join(", "));
+    if ("dT_green_s" in changes) throw new Error("dT_green_s is derived (t_pit_s - t_bypass_s) and cannot be set");
     const q = JSON.parse(JSON.stringify(p));
-    Object.assign(q, changes || {});
-    if (!changes || (!("alpha_sc" in changes) && !("alpha_vsc" in changes))) deriveAlphas(q);
-    return q;
+    Object.assign(q, changes);
+    if (("alpha_sc" in changes || "alpha_vsc" in changes) && !("alpha_mode" in changes)) q.alpha_mode = "fixed";
+    return deriveAlphas(q);
   }
 
   // ------------------------------------------------------------- ODE solvers
@@ -168,16 +178,24 @@
       (reactiveWindow ? " react[" + reactiveWindow[0] + "-" + reactiveWindow[1] + "]" : ""));
     return s;
   }
-  function validateStrategy(s, p) {
+  /** Why a strategy is illegal, or null if it is fine (same rules as strategy_error in f1sim.py). */
+  function strategyError(s, p) {
     const laps = s.pit_laps, comps = s.compounds, n = p.n_laps;
-    if (comps.length !== laps.length + 1 || laps.length === 0 || laps.length > MAX_STOPS) return "need one compound per stint";
-    if (comps.some(c => COMPOUNDS.indexOf(c) < 0) || new Set(comps).size < 2) return "use at least two different dry compounds";
-    if (laps.some(l => !(l >= 1 && l <= n - 1))) return "pit laps must be inside the race";
+    if (laps.length === 0) return "a strategy needs at least one stop (two different dry compounds are mandatory)";
+    if (laps.length > MAX_STOPS) return "at most " + MAX_STOPS + " stops are supported";
+    if (comps.length !== laps.length + 1) return "need one compound per stint";
+    if (comps.some(c => COMPOUNDS.indexOf(c) < 0)) return "tyres must be S, M or H";
+    if (new Set(comps).size < 2) return "use at least two different dry compounds";
+    if (laps.some(l => !Number.isInteger(l))) return "pit laps must be whole laps";
+    if (laps.some(l => !(l >= 1 && l <= n - 1))) return "pit laps must be inside 1.." + (n - 1);
     for (let i = 1; i < laps.length; i++) if (laps[i] <= laps[i - 1]) return "pit laps must increase";
     const w = s.reactive_window;
     if (w && !(1 <= w[0] && w[0] <= w[1] && w[1] <= laps[0])) return "reactive window must end at or before the first planned stop";
     return null;
   }
+  /** true if the strategy is legal (same meaning as validate_strategy in f1sim.py). */
+  function validateStrategy(s, p) { return strategyError(s, p) === null; }
+  function checkStrategy(s, p) { const e = strategyError(s, p); if (e) throw new Error("invalid strategy " + s.name + ": " + e); return s; }
 
   // ------------------------------------------------- scenarios (common random numbers)
   /**
@@ -220,10 +238,21 @@
     return { n, N, status, zLap, zCrew };
   }
 
-  function firstStopLap(s, scen, i) {
-    let first = s.pit_laps[0]; const w = s.reactive_window;
-    if (w) for (let l = w[0]; l <= w[1]; l++) if (scen.status[i * scen.N + l - 1] !== GREEN) { first = l; break; }
-    return first;
+  /**
+   * First in-lap of row i (mirrors reactive_stop_laps in f1sim.py): a VSC/SC must start in
+   * [a, b]; the car stops react_delay_laps later, and only if the track is still neutralised.
+   */
+  function firstStopLap(s, scen, i, p) {
+    const planned = s.pit_laps[0], w = s.reactive_window;
+    if (!w) return planned;
+    const d = p && p.react_delay_laps ? p.react_delay_laps | 0 : 0, base = i * scen.N;
+    const lo = w[0] + d, hi = Math.min(w[1] + d, planned);
+    let run = 0;
+    for (let l = 1; l <= hi; l++) {
+      run = scen.status[base + l - 1] !== GREEN ? run + 1 : 0;
+      if (l >= lo && run >= d + 1) return l;
+    }
+    return planned;
   }
 
   /**
@@ -232,7 +261,7 @@
    */
   function simulateOne(s, p, scen, i, detail) {
     const N = p.n_laps, base = i * N, rand = p.random !== false;
-    const stops = [firstStopLap(s, scen, i)].concat(s.pit_laps.slice(1));
+    const stops = [firstStopLap(s, scen, i, p)].concat(s.pit_laps.slice(1));
     const phiOf = [1, p.phi_vsc, p.phi_sc], kOf = [1, p.k_vsc, p.k_sc];
     let stint = 0, w = 0, age = 0, total = 0;
     const laps = detail ? [] : null;
@@ -266,6 +295,7 @@
   }
 
   function simulateAll(s, p, scen) {
+    checkStrategy(s, p);
     const out = new Float64Array(scen.n);
     for (let i = 0; i < scen.n; i++) out[i] = simulateOne(s, p, scen, i, false);
     return out;
@@ -327,7 +357,7 @@
     wearRhs, rk4Step, solve, wearClosedForm,
     makeRng, crewTimeFromNormal, meanCrew,
     expandedMatrix, lap1Row, scMeanDuration, renewalFractions, statusProbabilities,
-    pitLoss, strategy, validateStrategy,
+    pitLoss, strategy, validateStrategy, strategyError, checkStrategy,
     drawScenarios, scenariosFromArrays, firstStopLap, simulateOne, simulateAll,
     linearParams, optimalOneStopLap, greenTotalLinear, exactExpectedTotal,
     Welford, normInv, bonferroniZ,

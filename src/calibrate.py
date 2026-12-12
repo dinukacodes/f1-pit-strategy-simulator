@@ -6,15 +6,23 @@ Inputs (small CSV files in data/, see data/README.md):
   openf1_stints.csv, openf1_laps.csv, openf1_pit.csv, openf1_race_control.csv   (OpenF1, 2023-2025)
 
 What it estimates:
-  * per-lap track status (Green / VSC / SC) inferred from the field's lap times,
-    validated against OpenF1 race-control messages;
+  * per-lap track status (Green / VSC / SC) inferred from the field's lap times
+    relative to a rolling local Green pace (robust to wet-to-dry races),
+    validated against OpenF1 race-control messages, with the sensitivity of
+    P_GS to the classification threshold;
   * the Markov chain by maximum likelihood (transition counts), a Beta posterior
     for P_GS, the lap-1 SC probability and the phase-type SC duration law;
   * neutralised pace ratios k_VSC, k_SC;
-  * the Green net pit-transit loss, the stationary-time distribution (2025,
-    80 km/h pit lane) and the bypassed-section time T_bypass from Safety-Car stops;
-  * per-compound tyre wear rates from clean stints (2023-2025);
-  * held-out validation metrics (wear on 2025 stints, SC durations and onsets on 2018-2025).
+  * the Green net pit-transit loss, the stationary-time distribution and the
+    measured pit-lane traversal time (2025, 80 km/h pit lane), and the
+    empirical Safety-Car pit-loss discount alpha_SC (dry races, physically
+    possible values only, bootstrap CI);
+  * the race-lap trend (fuel burn + track evolution) and per-compound tyre
+    wear rates, identified jointly from 2023-2025 stints with driver x race
+    fixed effects (tyre age resets at a stop, race lap does not), with
+    driver x race clustered standard errors;
+  * held-out validation in raw lap-time space (within a stint and across a
+    pit stop, against flat and fuel-only baselines), SC durations and onsets.
 
 Only numpy and the standard library are required.
 """
@@ -31,7 +39,10 @@ GREEN, VSC, SC = 0, 1, 2
 RAW_URL = "https://raw.githubusercontent.com/dinukacodes/f1-pit-strategy-simulator/main/data/"
 SOURCE = ("Jolpica-F1 (Ergast successor) https://github.com/jolpica/jolpica-f1 and OpenF1 https://openf1.org, "
           "Singapore Grand Prix 2008-2025, CC BY-NC-SA 4.0")
-NEUTRAL_RATIO = 1.18     # lap slower than 118% of Green pace -> neutralised (lap >= 2)
+NEUTRAL_RATIO = 1.18     # lap slower than 118% of local Green pace -> neutralised (lap >= 2)
+REF_HALF_WINDOW = 7      # [laps] local Green pace = lower quartile of field medians within +/- 7 laps
+REF_QUANTILE = 25        # [%]   a 15-lap window tolerates a neutralised period of up to ~3 laps per side
+WET_RACES = {2017: "wet start", 2022: "wet start, delayed"}   # excluded from the SC pit-loss discount
 LAP1_RATIO = 1.25        # a standing start is slow anyway, so lap 1 needs a higher bar
 MIN_STINTS = 30         # a compound needs >= 30 clean stints for its own wear estimate
 SC_GAP_S = 1.5           # field closed up to < 1.5 s median gap -> Safety Car (bunching)
@@ -104,20 +115,34 @@ def race_matrix(laps, year):
     return T, drivers
 
 
-def infer_status(laps, year):
+def local_reference(med, half=REF_HALF_WINDOW, q=REF_QUANTILE):
+    """Rolling local Green pace [s] per lap: the q-th percentile of the field-median
+    lap times within +/- half laps (lap 1 excluded). A race-wide median fails in
+    wet-to-dry races (2017: dry laps are ~15% faster than wet ones)."""
+    n = len(med)
+    ref = np.empty(n)
+    for l in range(n):
+        lo, hi = max(1, l - half), min(n, l + half + 1)
+        ref[l] = np.nanpercentile(med[lo:hi], q)
+    return ref
+
+
+def infer_status(laps, year, neutral_ratio=None):
     """Infer Green / VSC / SC for every lap of one race.
 
-    A lap is neutralised when the field's median lap time exceeds NEUTRAL_RATIO
-    times the race's Green pace. A neutralised period is a Safety Car when the
-    field has closed up behind it (median gap among the top ten < SC_GAP_S at
-    its end), otherwise a VSC (which keeps the gaps). Returns dict(status,
-    ratio, ref_s, runs) with runs = [(first_lap, last_lap, kind, end_gap_s)].
+    A lap is neutralised when the field's median lap time exceeds neutral_ratio
+    (default NEUTRAL_RATIO) times the local Green pace (local_reference). A
+    neutralised period is a Safety Car when the field has closed up behind it
+    (median gap among the top ten < SC_GAP_S at its end), otherwise a VSC
+    (which keeps the gaps). Returns dict(status, ratio, ref_s, runs) with
+    runs = [(first_lap, last_lap, kind, end_gap_s)] and ref_s the per-lap
+    local reference.
     """
     T, _ = race_matrix(laps, year)
     med = np.nanmedian(T, axis=1)
-    ref = np.median(med[1:])
+    ref = local_reference(med)
     ratio = med / ref
-    neutral = ratio > NEUTRAL_RATIO
+    neutral = ratio > (NEUTRAL_RATIO if neutral_ratio is None else neutral_ratio)
     neutral[0] = ratio[0] > LAP1_RATIO
     cum = np.cumsum(np.nan_to_num(T, nan=0.0), axis=0)
     cum[~np.isfinite(T)] = np.nan
@@ -134,12 +159,25 @@ def infer_status(laps, year):
             kind = SC if end_gap < SC_GAP_S else VSC
         status[a:b + 1] = kind
         runs.append((a + 1, b + 1, kind, end_gap))
-    return dict(status=status, ratio=ratio, ref_s=float(ref), runs=runs)
+    return dict(status=status, ratio=ratio, ref_s=ref, runs=runs)
 
 
-def all_status(data):
+def all_status(data, neutral_ratio=None):
     years = [int(y) for y in data["singapore_races"]["year"]]
-    return {y: infer_status(data["singapore_laps"], y) for y in years}
+    return {y: infer_status(data["singapore_laps"], y, neutral_ratio) for y in years}
+
+
+def threshold_sensitivity(data, ratios=(1.10, 1.14, 1.18, 1.22, 1.26)):
+    """P_GS, minimum SC length and number of SC / VSC periods for each classification threshold."""
+    out = []
+    for r in ratios:
+        st = all_status(data, r)
+        seqs = [st[y]["status"] for y in sorted(st)]
+        k, n = onset_counts(seqs, SC)
+        D = durations(seqs, SC)
+        out.append(dict(neutral_ratio=r, p_gs=k / n, sc_onsets=k, sc_min_laps=int(D.min()) if len(D) else 0,
+                        n_vsc=int(sum(1 for y in st for a, b, kind, _ in st[y]["runs"] if kind == VSC))))
+    return out
 
 
 def race_control_check(data, status):
@@ -322,50 +360,151 @@ def clean_stint_laps(data, status, years):
     return rows
 
 
-def fit_wear(rows, fuel_slope_s_per_lap):
-    """Per-compound wear slope [s per lap of tyre age] with stint fixed effects.
+def _driver_race(stint_key):
+    """'2024-16-2' (year-driver-stint) -> '2024-16' (one driver in one race)."""
+    return stint_key.rsplit("-", 1)[0]
 
-    Lap times are corrected for fuel burn (t + fuel_slope * (lap - 1)), demeaned
-    within each stint, and the slope is pooled least squares on the demeaned data.
-    Returns {compound: (slope, standard error, n_laps, n_stints)}."""
+
+def _cluster_ols(X, y, groups):
+    """OLS of y on X with cluster-robust (CR1) standard errors. Returns (beta, se)."""
+    b, *_ = np.linalg.lstsq(X, y, rcond=None)
+    e = y - X @ b
+    bread = np.linalg.pinv(X.T @ X)
+    ug = np.unique(groups)
+    meat = np.zeros((X.shape[1], X.shape[1]))
+    for g in ug:
+        m = groups == g
+        sg = X[m].T @ e[m]
+        meat += np.outer(sg, sg)
+    G, (n, k) = len(ug), X.shape
+    V = bread @ meat @ bread * (G / max(G - 1, 1)) * ((n - 1) / max(n - k, 1))
+    return b, np.sqrt(np.maximum(np.diag(V), 0))
+
+
+def fit_fuel_wear(rows):
+    """Joint fit of the race-lap trend and per-compound wear with driver x race fixed effects.
+
+    Model: t = a_{driver,race} + f * lap + sum_c (w_c * age + d_c) * [compound = c],
+    MEDIUM is the reference compound for the offsets d_c. Within one stint, age
+    and lap move together, so a stint fixed effect cannot separate wear from
+    fuel; within one driver's race the tyre age resets at the stop while the
+    lap does not, which identifies both. Only driver-races with >= 2 clean
+    stints are used. Standard errors are clustered by driver-race (laps of one
+    race share traffic, weather and car set-up).
+
+    f is the lap-time change per race lap from fuel burn and track evolution
+    together (negative: the car gets faster). Returns dict(lap_slope,
+    lap_slope_se, wear={c: (slope, se, n_laps, n_stints)}, offset={c: (d, se)},
+    n_laps, n_groups).
+    """
+    comps = ("SOFT", "MEDIUM", "HARD")
+    by_group = {}
+    for x in rows:
+        by_group.setdefault(_driver_race(x[1]), set()).add(x[1])
+    r = [x for x in rows if len(by_group[_driver_race(x[1])]) >= 2]
+    g = np.array([_driver_race(x[1]) for x in r])
+    c = np.array([x[2] for x in r])
+    age = np.array([x[3] for x in r], float)
+    lap = np.array([x[4] for x in r], float)
+    t = np.array([x[5] for x in r], float)
+    cols = [lap] + [age * (c == k) for k in comps] + [(c == k).astype(float) for k in ("SOFT", "HARD")]
+    X, y = np.column_stack(cols), t.copy()
+    for gg in np.unique(g):                                 # within (fixed-effects) transformation
+        m = g == gg
+        X[m] -= X[m].mean(0)
+        y[m] -= y[m].mean()
+    keep = np.abs(X).sum(0) > 0                             # drop a compound absent from the sample
+    b_, se_ = _cluster_ols(X[:, keep], y, g)
+    b, se = np.full(X.shape[1], np.nan), np.full(X.shape[1], np.nan)
+    b[keep], se[keep] = b_, se_
+    wear = {}
+    for i, k in enumerate(comps):
+        m = c == k
+        if keep[1 + i]:
+            wear[k] = (float(b[1 + i]), float(se[1 + i]), int(m.sum()), len(set(x[1] for x in r if x[2] == k)))
+    offset = {"MEDIUM": (0.0, 0.0), "SOFT": (float(b[4]), float(se[4])), "HARD": (float(b[5]), float(se[5]))}
+    return dict(lap_slope=float(b[0]), lap_slope_se=float(se[0]), wear=wear, offset=offset,
+                n_laps=len(r), n_groups=len(np.unique(g)))
+
+
+def fit_wear(rows, fuel_slope_s_per_lap):
+    """Per-compound wear slope GIVEN an assumed fuel slope (stint fixed effects).
+
+    Kept as a diagnostic only: within a stint, age and race lap are collinear,
+    so the slope it returns equals the raw within-stint slope plus the assumed
+    fuel slope (the earlier calibration's flaw). fit_fuel_wear identifies both.
+    Returns {compound: (slope, stint-clustered se, n_laps, n_stints)}."""
     out = {}
     for c in ("SOFT", "MEDIUM", "HARD"):
         r = [x for x in rows if x[2] == c]
         keys = sorted(set(x[1] for x in r))
         if len(keys) < 2:
             continue
-        xs, ys = [], []
+        xs, ys, gs = [], [], []
         for k in keys:
             rr = [x for x in r if x[1] == k]
             a = np.array([x[3] for x in rr], float)
             t = np.array([x[5] + fuel_slope_s_per_lap * (x[4] - 1) for x in rr])
             xs.append(a - a.mean())
             ys.append(t - t.mean())
+            gs += [k] * len(rr)
         x, y = np.concatenate(xs), np.concatenate(ys)
-        b = float((x * y).sum() / (x * x).sum())
-        resid = y - b * x
-        dof = max(len(x) - len(keys) - 1, 1)
-        out[c] = (b, float(math.sqrt((resid ** 2).sum() / dof / (x * x).sum())), len(x), len(keys))
+        b, se = _cluster_ols(x[:, None], y, np.array(gs))
+        out[c] = (float(b[0]), float(se[0]), len(x), len(keys))
     return out
 
 
-def stint_prediction_rmse(rows, slopes, fuel_slope_s_per_lap, n_anchor=3):
-    """Held-out test: anchor each stint on its first n_anchor clean laps and predict the rest.
+def _trend(rows, fit, kind):
+    """Model lap-time trend for each row: flat, fuel (race-lap trend) or fuel+wear."""
+    out = np.zeros(len(rows))
+    if kind == "flat":
+        return out
+    f = fit["lap_slope"]
+    for i, x in enumerate(rows):
+        out[i] = f * x[4]
+        if kind == "fuel+wear":
+            out[i] += fit["wear"].get(x[2], (0.0,))[0] * x[3] + fit["offset"][x[2]][0]
+    return out
 
-    Returns (rmse_model, rmse_no_wear, n_predicted_laps)."""
-    e_m, e_f = [], []
-    for k in sorted(set(x[1] for x in rows)):
-        rr = sorted([x for x in rows if x[1] == k], key=lambda x: x[4])
-        if len(rr) <= n_anchor + 2 or rr[0][2] not in slopes:
-            continue
-        a = np.array([x[3] for x in rr], float)
-        t = np.array([x[5] + fuel_slope_s_per_lap * (x[4] - 1) for x in rr])
-        b = slopes[rr[0][2]]
-        c0 = np.mean(t[:n_anchor] - b * a[:n_anchor])
-        e_m += list(t[n_anchor:] - (c0 + b * a[n_anchor:]))
-        e_f += list(t[n_anchor:] - np.mean(t[:n_anchor]))
-    e_m, e_f = np.array(e_m), np.array(e_f)
-    return float(np.sqrt(np.mean(e_m ** 2))), float(np.sqrt(np.mean(e_f ** 2))), len(e_m)
+
+def heldout_wear_tests(test_rows, fit, n_anchor=3, n_cross=5):
+    """Held-out tests of the lap-time model in RAW lap-time space (no assumed correction).
+
+    within: each test stint is anchored on its first n_anchor clean laps and the
+            rest of the stint is predicted (fuel gain and tyre wear largely cancel
+            here, so a flat line is a strong baseline);
+    across: the first n_cross clean laps after a pit stop are predicted from the
+            last n_cross clean laps before it (same driver, same race). This is the
+            jump that pit strategy depends on: fresh tyres vs fuel burnt.
+    Models: flat (no trend), fuel (race-lap trend only), fuel+wear (full model).
+    Returns {"within": {model: rmse}, "across": {model: rmse}, "n_within", "n_across"}.
+    """
+    models = ("flat", "fuel", "fuel+wear")
+    by = {}
+    for x in test_rows:
+        by.setdefault(x[1], []).append(x)
+    for k in by:
+        by[k].sort(key=lambda x: x[4])
+    ew = {m: [] for m in models}
+    ea = {m: [] for m in models}
+    for k, rr in sorted(by.items()):
+        t = np.array([x[5] for x in rr])
+        if len(rr) > n_anchor + 2:
+            for m in models:
+                tr = _trend(rr, fit, m)
+                c0 = np.mean(t[:n_anchor] - tr[:n_anchor])
+                ew[m] += list(t[n_anchor:] - c0 - tr[n_anchor:])
+        y, dn, sn = k.rsplit("-", 2)
+        k2 = "%s-%s-%d" % (y, dn, int(sn) + 1)
+        if k2 in by:
+            A, B = rr[-n_cross:], by[k2][:n_cross]
+            tA, tB = np.array([x[5] for x in A]), np.array([x[5] for x in B])
+            for m in models:
+                c0 = np.mean(tA - _trend(A, fit, m))
+                ea[m] += list(tB - c0 - _trend(B, fit, m))
+    rmse = lambda e: float(np.sqrt(np.mean(np.square(e)))) if len(e) else np.nan
+    return dict(within={m: rmse(ew[m]) for m in models}, across={m: rmse(ea[m]) for m in models},
+                n_within=len(ew["flat"]), n_across=len(ea["flat"]))
 
 
 # ---------------------------------------------------------------------------
@@ -398,43 +537,79 @@ def calibrate(data=None, p=None):
 
     # crew time and Green pit loss (2025, 80 km/h pit lane)
     of = data["openf1_pit"]
-    stop25 = of["stop_s"][(of["year"] == 2025) & np.isfinite(of["stop_s"])]
+    m25 = of["year"] == 2025
+    stop25 = of["stop_s"][m25 & np.isfinite(of["stop_s"])]
     shift = float(np.floor((stop25.min() - 0.1) * 10) / 10)
     mu, sg = fit_shifted_lognormal(stop25, shift)
+    mean_crew = shift + math.exp(mu + sg ** 2 / 2)
     L25 = stop_losses(data, status, 2025)
     dT_G = float(np.median(L25["green"]) - np.median(stop25))
+    # pit-lane geometry, MEASURED (2025): OpenF1 lane_s is pit entry -> pit exit
+    # including the stop; lane_s - stop_s is the drive-through time T_pit. The
+    # bypassed track section then follows from dT_G = T_pit - T_bypass.
+    both = m25 & np.isfinite(of["lane_s"]) & np.isfinite(of["stop_s"])
+    t_lane = float(np.median(of["lane_s"][m25 & np.isfinite(of["lane_s"])]))
+    t_pit = float(np.median(of["lane_s"][both] - of["stop_s"][both]))
+    t_bypass = t_pit - dT_G
+    alpha_sc_geom = (k_sc - 1) * t_bypass / dT_G
+
     # SC discount on the pit loss, measured: in a race with both Green and SC stops the
     # crew time cancels in median(Green loss) - median(SC loss) = alpha_SC * dT_G(year),
-    # with dT_G(year) = median(Green loss) - E[C]. Geometry (R10) predicts
-    # alpha_SC = (k_SC - 1) T_bypass / dT_G; the implied T_bypass is reported too.
-    mean_crew = shift + math.exp(mu + sg ** 2 / 2)
+    # with dT_G(year) = median(Green loss) - E[C]. The geometry above predicts only
+    # alpha_sc_geom (a few %), so alpha_SC is used as an EMPIRICAL quantity: wet races
+    # are dropped and a race-level value outside [0, 1] (an SC stop cheaper than the
+    # stationary time, or dearer than a Green stop) is reported but not used.
+    def _alpha(g, s_):
+        return float((np.median(g) - np.median(s_)) / (np.median(g) - mean_crew))
     tb = []
     for y in years:
         if y >= 2011:
             Ly = stop_losses(data, status, y)
             if len(Ly["sc"]) >= 3 and len(Ly["green"]) >= 3:
-                g, s_ = np.median(Ly["green"]), np.median(Ly["sc"])
-                tb.append(dict(year=y, n_sc=len(Ly["sc"]), n_green=len(Ly["green"]), green_s=float(g), sc_s=float(s_),
-                               alpha_sc=float((g - s_) / (g - mean_crew))))
-    alpha_sc = float(np.median([x["alpha_sc"] for x in tb])) if tb else p["alpha_sc"]
-    t_bypass = alpha_sc * dT_G / (k_sc - 1)
+                a_ = _alpha(Ly["green"], Ly["sc"])
+                reason = "wet race (%s)" % WET_RACES[y] if y in WET_RACES else \
+                    ("alpha outside [0, 1]" if not 0 <= a_ <= 1 else "")
+                tb.append(dict(year=y, n_sc=len(Ly["sc"]), n_green=len(Ly["green"]), green_s=float(np.median(Ly["green"])),
+                               sc_s=float(np.median(Ly["sc"])), alpha_sc=a_, used=not reason, excluded=reason,
+                               green=Ly["green"], sc=Ly["sc"]))
+    used = [x for x in tb if x["used"]]
+    alpha_sc = float(np.median([x["alpha_sc"] for x in used])) if used else p["alpha_sc"]
+    rng = np.random.default_rng(7)
+    boot = []
+    for _ in range(2000):                                 # resample stops within each race
+        v = [_alpha(rng.choice(x["green"], len(x["green"])), rng.choice(x["sc"], len(x["sc"]))) for x in used]
+        boot.append(np.median(np.clip(v, 0, 1)))
+    alpha_sc_ci = (float(np.quantile(boot, 0.025)), float(np.quantile(boot, 0.975)))
+    k_vsc = ratios[VSC][0] if ratios[VSC][1] else p["k_vsc"]
+    # no usable VSC stops in the data: assume the discount scales with the slowdown, as in the geometry
+    alpha_vsc = float(np.clip(alpha_sc * (k_vsc - 1) / (k_sc - 1), 0, 1))
 
-    # tyre wear: fit on 2023-2024, test on 2025; the final fit uses all three seasons
-    fuel_slope = p["gamma_s_per_kg"] * p["burn_kg_per_lap"]
+    # tyre wear and race-lap trend, identified jointly (driver x race fixed effects):
+    # fit on 2023-2024, test on 2025; the final fit uses all three seasons
     tr = clean_stint_laps(data, status, {2023, 2024})
     te = clean_stint_laps(data, status, {2025})
     allr = clean_stint_laps(data, status, {2023, 2024, 2025})
-    w_tr, w_all = fit_wear(tr, fuel_slope), fit_wear(allr, fuel_slope)
-    rmse_m, rmse_f, n_te = stint_prediction_rmse(te, {c: v[0] for c, v in w_tr.items()}, fuel_slope)
+    fw_tr, fw_all = fit_fuel_wear(tr), fit_fuel_wear(allr)
+    held = heldout_wear_tests(te, fw_tr)
+    loyo = {}
+    for y in (2023, 2024, 2025):                          # leave-one-season-out
+        loyo[y] = heldout_wear_tests(clean_stint_laps(data, status, {y}),
+                                     fit_fuel_wear(clean_stint_laps(data, status, {2023, 2024, 2025} - {y})))
+    # diagnostics of the old approach: wear given an ASSUMED fuel slope, and with none
+    fuel_assumed = p["gamma_s_per_kg"] * p["burn_kg_per_lap"]
+    wear_if_fuel_assumed, wear_if_no_fuel = fit_wear(allr, fuel_assumed), fit_wear(allr, 0.0)
+    gamma_fit = -fw_all["lap_slope"] / p["burn_kg_per_lap"]
     # the model's average wear growth per lap is ~ k_c * (1 + beta * m_mid) (eta is small)
     m_mid = p["m0_kg"] - p["burn_kg_per_lap"] * (p["n_laps"] / 2)
     k_fit = dict(p["k_s_per_lap"])
-    for c, v in w_all.items():
+    wear_assumed = []
+    for c, v in fw_all["wear"].items():
         if v[3] >= MIN_STINTS:
             k_fit[c] = max(v[0], 0.005) / (1 + p["beta_per_kg"] * m_mid)
     for c in ("SOFT", "MEDIUM", "HARD"):            # thinly observed compounds keep the assumed ratio to MEDIUM
-        if c not in w_all or w_all[c][3] < MIN_STINTS:
+        if c not in fw_all["wear"] or fw_all["wear"][c][3] < MIN_STINTS:
             k_fit[c] = k_fit["MEDIUM"] * p["k_s_per_lap"][c] / p["k_s_per_lap"]["MEDIUM"]
+            wear_assumed.append(c)
 
     # held-out Markov-chain tests: fit on 2008-2017, test on 2018-2025
     old = [status[y]["status"] for y in years if y <= 2017]
@@ -450,21 +625,25 @@ def calibrate(data=None, p=None):
         p_gs=n_gs / n_g, p_gv=n_gv / n_gv_g if n_gv else p["p_gv"],
         p_vv=float(P[VSC, VSC]) if C[VSC].sum() else p["p_vv"],
         p_lap1_sc=lap1_sc / len(seqs), sc_min_laps=m_sc, p_ss=pss,
-        k_sc=k_sc, k_vsc=ratios[VSC][0] if ratios[VSC][1] else p["k_vsc"],
+        k_sc=k_sc, k_vsc=k_vsc,
         crew_shift_s=shift, crew_mu=mu, crew_sigma=sg,
-        t_bypass_s=t_bypass, t_pit_s=dT_G + t_bypass, k_s_per_lap=k_fit,
+        t_pit_s=t_pit, t_bypass_s=t_bypass, k_s_per_lap=k_fit, gamma_s_per_kg=gamma_fit,
+        alpha_mode="fixed", alpha_sc=alpha_sc, alpha_vsc=alpha_vsc,
     )
-    vsc_geom = (params["k_vsc"] - 1) * t_bypass / dT_G
-    params.update(alpha_sc=alpha_sc, alpha_vsc=min(vsc_geom, 0.95), dT_green_s=dT_G)
     return dict(
         status=status, years=years, transition_counts=C, P=P, n_races=len(seqs), source=SOURCE,
         lap1_sc=lap1_sc, onsets_sc=(n_gs, n_g), onsets_vsc=(n_gv, n_gv_g), p_gs_posterior=beta_ci(n_gs, n_g),
         sc_durations=D_sc, vsc_durations=D_v, sc_fit=(m_sc, pss), ratios=ratios,
-        crew=dict(stops=stop25, shift=shift, mu=mu, sigma=sg, mean=shift + math.exp(mu + sg ** 2 / 2)),
-        pit2025=L25, dT_G=dT_G, sc_stop_years=tb, alpha_sc=alpha_sc, t_bypass=t_bypass, wear_train=w_tr, wear_all=w_all, wear_rows=allr,
+        threshold_sensitivity=threshold_sensitivity(data),
+        crew=dict(stops=stop25, shift=shift, mu=mu, sigma=sg, mean=mean_crew),
+        pit2025=L25, dT_G=dT_G, t_lane=t_lane, t_pit=t_pit, t_bypass=t_bypass, alpha_sc_geometry=alpha_sc_geom,
+        sc_stop_years=tb, alpha_sc=alpha_sc, alpha_sc_ci=alpha_sc_ci, alpha_vsc=alpha_vsc,
+        fuel_wear_train=fw_tr, fuel_wear=fw_all, wear_assumed=wear_assumed, wear_rows=allr,
+        wear_if_fuel_assumed=wear_if_fuel_assumed, wear_if_no_fuel=wear_if_no_fuel, fuel_assumed=fuel_assumed,
         race_control=race_control_check(data, status), params=params,
         validation=dict(
-            heldout_wear_rmse_s=rmse_m, heldout_no_wear_rmse_s=rmse_f, heldout_wear_laps=n_te,
+            heldout_within_stint_rmse_s=held["within"], heldout_across_stop_rmse_s=held["across"],
+            heldout_within_laps=held["n_within"], heldout_across_laps=held["n_across"], heldout_loyo=loyo,
             heldout_sc_duration_ks=ks_d, heldout_sc_duration_ks_p=ks_p,
             heldout_sc_onsets_observed=k_new, heldout_sc_onsets_expected=lam,
             heldout_sc_onsets_poisson_p=poisson_two_sided_p(k_new, lam),

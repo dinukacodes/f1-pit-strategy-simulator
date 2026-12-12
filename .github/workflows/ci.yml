@@ -1,0 +1,86 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  tests:
+    name: pytest (Python ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ["3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+      - run: pip install -r requirements-dev.txt
+      - run: pytest
+
+  notebook:
+    name: notebook runs end to end (every assert)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: pip install -r requirements-dev.txt
+      - name: notebook is up to date with src/ and tools/build_notebook.py
+        run: |
+          python tools/build_notebook.py
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          # compare sources only (outputs come from the committed run)
+          nb = json.loads(Path("notebook/f1-pit-strategy-simulator.ipynb").read_text())
+          import subprocess
+          old = json.loads(subprocess.check_output(["git", "show", "HEAD:notebook/f1-pit-strategy-simulator.ipynb"]))
+          # nbformat stores a cell's source as a list of lines, the builder as one string
+          src = lambda n: ["".join(c["source"]) if isinstance(c["source"], list) else c["source"] for c in n["cells"]]
+          assert src(nb) == src(old), "notebook cells differ from tools/build_notebook.py: rebuild and re-run the notebook"
+          PY
+      - name: execute the notebook
+        working-directory: notebook
+        run: |
+          python - <<'PY'
+          import nbformat
+          from nbclient import NotebookClient
+          nb = nbformat.read("f1-pit-strategy-simulator.ipynb", as_version=4)
+          NotebookClient(nb, timeout=1200, kernel_name="python3", resources={"metadata": {"path": "."}}).execute()
+          print("notebook executed: all asserts passed")
+          PY
+
+  web:
+    name: JavaScript port matches Python, docs/ is built from web/
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: pip install -r requirements.txt
+      - name: regenerate notebook results and the exact-parity fixture
+        run: |
+          cp web/site/data/notebook_results.json /tmp/committed_results.json
+          python web/tools/export_notebook_results.py > /dev/null
+      - name: web/site/data/notebook_results.json is up to date (to 1e-9, floats differ in the last bits across CPUs)
+        run: |
+          python tools/ci/compare_json.py /tmp/committed_results.json web/site/data/notebook_results.json
+          git checkout -- web/site/data/notebook_results.json
+      - name: verify the port (fixture is mandatory)
+        run: node web/tools/verify_port.js
+      - name: rebuild docs/ and check it matches the commit
+        working-directory: web
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+          git diff --exit-code -- ../docs
