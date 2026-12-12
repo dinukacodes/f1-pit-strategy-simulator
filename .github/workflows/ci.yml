@@ -40,7 +40,8 @@ jobs:
           nb = json.loads(Path("notebook/f1-pit-strategy-simulator.ipynb").read_text())
           import subprocess
           old = json.loads(subprocess.check_output(["git", "show", "HEAD:notebook/f1-pit-strategy-simulator.ipynb"]))
-          src = lambda n: [c["source"] for c in n["cells"]]
+          # nbformat stores a cell's source as a list of lines, the builder as one string
+          src = lambda n: ["".join(c["source"]) if isinstance(c["source"], list) else c["source"] for c in n["cells"]]
           assert src(nb) == src(old), "notebook cells differ from tools/build_notebook.py: rebuild and re-run the notebook"
           PY
       - name: execute the notebook
@@ -68,9 +69,13 @@ jobs:
           node-version: "22"
       - run: pip install -r requirements.txt
       - name: regenerate notebook results and the exact-parity fixture
-        run: python web/tools/export_notebook_results.py > /dev/null
-      - name: web/site/data/notebook_results.json is up to date
-        run: git diff --exit-code web/site/data/notebook_results.json
+        run: |
+          cp web/site/data/notebook_results.json /tmp/committed_results.json
+          python web/tools/export_notebook_results.py > /dev/null
+      - name: web/site/data/notebook_results.json is up to date (to 1e-9, floats differ in the last bits across CPUs)
+        run: |
+          python tools/ci/compare_json.py /tmp/committed_results.json web/site/data/notebook_results.json
+          git checkout -- web/site/data/notebook_results.json
       - name: verify the port (fixture is mandatory)
         run: node web/tools/verify_port.js
       - name: rebuild docs/ and check it matches the commit
