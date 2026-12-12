@@ -34,7 +34,7 @@
         }
         // how often did this strategy's first stop happen under VSC/SC?
         for (let i = 0; i < m; i++) {
-          const L = F1.firstStopLap(S[j], scen, i);
+          const L = F1.firstStopLap(S[j], scen, i, job.p);
           if (scen.status[i * scen.N + L - 1] !== F1.GREEN) pitUnderNeutral[j]++;
         }
       }

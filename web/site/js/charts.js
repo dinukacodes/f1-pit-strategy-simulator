@@ -53,8 +53,50 @@
     return [lo, hi];
   }
 
+  // ---- text alternative (WCAG 1.1.1): an aria-label summary plus a visually hidden data table
+  function seriesOf(spec) {
+    const out = [], legend = spec.legend || [];
+    (spec.layers || []).forEach((L, i) => {
+      if (!Array.isArray(L.x) || !(Array.isArray(L.y) || Array.isArray(L.lo))) return;
+      if (!["line", "points", "step", "bars", "band"].includes(L.type)) return;
+      const name = L.label || L.name || (legend[out.length] && legend[out.length].label) || (L.type === "band" ? "interval" : "series " + (out.length + 1));
+      out.push({ name, type: L.type, x: L.x, y: L.y, lo: L.lo, hi: L.hi });
+    });
+    (spec.layers || []).forEach(L => {
+      if (L.type === "hbars" && L.items) out.push({ name: "intervals", type: "hbars", items: L.items });
+    });
+    return out;
+  }
+  const num = (v) => (typeof v === "number" && isFinite(v) ? fmt(v) : String(v));
+  function describe(canvas, spec) {
+    const S = seriesOf(spec), parts = [];
+    const title = spec.alt || spec.title || (canvas.closest("figure") && canvas.closest("figure").querySelector("figcaption") ? canvas.closest("figure").querySelector("figcaption").textContent : "");
+    parts.push("Chart" + (title ? ": " + title.trim() : "") + ".");
+    if (spec.yLabel || spec.xLabel) parts.push((spec.yLabel || "value") + " against " + (spec.xLabel || "x") + ".");
+    S.forEach(s => {
+      if (s.type === "hbars") { parts.push(s.items.length + " intervals."); return; }
+      const ys = (s.y || s.lo).filter(v => isFinite(v)); if (!ys.length) return;
+      parts.push(s.name + ": " + s.x.length + " points, x from " + num(s.x[0]) + " to " + num(s.x[s.x.length - 1]) + ", y from " + num(Math.min.apply(null, ys)) + " to " + num(Math.max.apply(null, ys)) + ".");
+    });
+    canvas.setAttribute("role", "img");
+    canvas.setAttribute("aria-label", parts.join(" "));
+    // data table for screen readers, right after the canvas
+    if (typeof document === "undefined") return;
+    let tbl = canvas._srTable;
+    if (!tbl) { tbl = document.createElement("table"); tbl.className = "sr-only"; canvas.insertAdjacentElement("afterend", tbl); canvas._srTable = tbl; }
+    let html = "<caption>Data for: " + (title || spec.yLabel || "chart").replace(/</g, "&lt;") + "</caption>";
+    S.slice(0, 6).forEach(s => {
+      if (s.type === "hbars") { html += "<tr><th colspan=3>" + s.name + "</th></tr>" + s.items.slice(0, 100).map(r => "<tr><td>" + num(r.y) + "</td><td>" + num(r.x0) + "</td><td>" + num(r.x1) + "</td></tr>").join(""); return; }
+      html += "<tr><th colspan=3>" + String(s.name).replace(/</g, "&lt;") + "</th></tr><tr><th>" + (spec.xLabel || "x") + "</th><th>" + (s.y ? spec.yLabel || "y" : "low") + "</th><th>" + (s.hi ? "high" : "") + "</th></tr>";
+      const n = Math.min(s.x.length, 100);
+      for (let i = 0; i < n; i++) html += "<tr><td>" + num(s.x[i]) + "</td><td>" + num(s.y ? s.y[i] : s.lo[i]) + "</td><td>" + (s.hi ? num(s.hi[i]) : "") + "</td></tr>";
+    });
+    tbl.innerHTML = html;
+  }
+
   function plot(canvas, spec) {
     canvas._spec = spec;
+    try { describe(canvas, spec); } catch (e) { /* a description must never break a chart */ }
     if (!canvas._ro && typeof ResizeObserver !== "undefined") {
       canvas._ro = new ResizeObserver(() => { if (canvas._spec) draw(canvas, canvas._spec); });
       canvas._ro.observe(canvas.parentElement);

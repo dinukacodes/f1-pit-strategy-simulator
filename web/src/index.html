@@ -35,8 +35,8 @@
     <div class="kpis" id="kpis">
       <div class="kpi"><span class="kpi-label">Best strategy (expected race time)</span><span class="kpi-value" id="kpi-best">1-stop HARD→MEDIUM, lap 34</span></div>
       <div class="kpi"><span class="kpi-label">Best two-stop costs</span><span class="kpi-value"><span id="kpi-two">+7.54 s</span></span><span class="kpi-ci" id="kpi-two-ci"></span></div>
-      <div class="kpi"><span class="kpi-label">"Pit if Safety Car" plan costs</span><span class="kpi-value" id="kpi-react">+0.50 s</span><span class="kpi-ci" id="kpi-react-ci"></span></div>
-      <div class="kpi"><span class="kpi-label">It becomes the best plan when the SC rate passes</span><span class="kpi-value" id="kpi-switch">P<sub>GS</sub> ≈ 0.042 / lap</span><span class="kpi-ci">about twice the baseline rate</span></div>
+      <div class="kpi"><span class="kpi-label">"Pit if Safety Car" plan costs</span><span class="kpi-value" id="kpi-react">+0.17 s</span><span class="kpi-ci" id="kpi-react-ci"></span></div>
+      <div class="kpi"><span class="kpi-label">It becomes the best plan when the SC rate passes</span><span class="kpi-value" id="kpi-switch">P<sub>GS</sub> ≈ 0.023 / lap</span><span class="kpi-ci">close to the baseline rate (0.020)</span></div>
     </div>
     <p class="note">Headline numbers are the saved results of the reference notebook (master seed 20251005, 10,000 paired races, Bonferroni-adjusted 95% intervals). The browser re-computes them live further down so you can compare.</p>
   </div>
@@ -321,7 +321,7 @@
       <div class="card lab-answer">
         <h4>Answer <small id="lab-count"></small></h4>
         <div class="progress"><div id="lab-bar"></div></div>
-        <div id="lab-table" class="answers"></div>
+        <div id="lab-table" class="answers" aria-live="polite" aria-busy="false"></div>
         <figure class="ci-fig">
           <figcaption>Difference vs the reference, 95% CI <small>(left of 0 = faster)</small></figcaption>
           <canvas id="lab-ci" data-h="120"></canvas>

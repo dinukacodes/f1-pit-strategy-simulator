@@ -8,16 +8,26 @@ function check(name, ok, msg) { console.log((ok ? "PASS " : "FAIL ") + name + " 
 const p = F1.defaultParams();
 check("alphas", Math.abs(p.alpha_vsc - R.alphas[0]) < 1e-12 && Math.abs(p.alpha_sc - R.alphas[1]) < 1e-12, p.alpha_vsc.toFixed(4) + " " + p.alpha_sc.toFixed(4));
 
-const fx = process.argv[2] && fs.existsSync(process.argv[2]) ? JSON.parse(fs.readFileSync(process.argv[2])) : null;
-if (fx) {
-  const scen = F1.scenariosFromArrays(fx.status, fx.z_lap, fx.z_crew);
-  fx.strategies.forEach((s0, j) => {
-    const s = F1.strategy(s0.pit_laps, s0.compounds, s0.reactive_window);
-    const t = F1.simulateAll(s, p, scen); let worst = 0;
-    t.forEach((v, i) => { worst = Math.max(worst, Math.abs(v - fx.totals[j][i])); });
-    check("same scenarios as Python: " + s.name, worst < 1e-8, "max |JS - Python| = " + worst.toExponential(2) + " s over " + t.length + " races");
-  });
+// The exact-parity test is mandatory: generate the fixture with
+//   python web/tools/export_notebook_results.py
+const fxPath = process.argv[2] || require("path").join(__dirname, "python_fixture.json");
+if (!fs.existsSync(fxPath) || fs.statSync(fxPath).size === 0) {
+  console.log("FAIL fixture  " + fxPath + " is missing or empty; run python web/tools/export_notebook_results.py first");
+  process.exit(1);
 }
+const fx = JSON.parse(fs.readFileSync(fxPath));
+const scen = F1.scenariosFromArrays(fx.status, fx.z_lap, fx.z_crew);
+fx.cases.forEach((c) => {
+  const q = F1.withParams(p, c.changes);
+  const s = F1.strategy(c.strategy.pit_laps, c.strategy.compounds, c.strategy.reactive_window);
+  const t = F1.simulateAll(s, q, scen); let worst = 0;
+  t.forEach((v, i) => { worst = Math.max(worst, Math.abs(v - c.totals[i])); });
+  check("same scenarios as Python: " + s.name + " " + JSON.stringify(c.changes), worst < 1e-8, "max |JS - Python| = " + worst.toExponential(2) + " s over " + t.length + " races");
+});
+fx.legality.forEach((c) => {
+  const s = F1.strategy(c.pit_laps, c.compounds, c.reactive_window);
+  check("legality agrees with Python: " + s.name, F1.validateStrategy(s, p) === c.valid, "Python valid=" + c.valid + ", JS error=" + F1.strategyError(s, p));
+});
 // deterministic benchmark (notebook 5.2)
 const pd = F1.linearParams(p); Object.assign(pd, { random: false, p_gv: 0, p_gs: 0, p_lap1_sc: 0 });
 let worst = 0, best = null, bestT = Infinity;

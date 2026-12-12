@@ -22,6 +22,9 @@
   --medium: #e8b100;
   --hard: #8d96a5;
   --pitmark: #111827;
+  --good-text: #137a3f;        /* 5.4:1 on white (WCAG 1.4.3); --green is 3.5:1 */
+  --bad-text: #c62828;         /* 5.6:1 on white; --soft is 4.2:1 */
+  --sel-outline: #8a6500;      /* 5.3:1 on white; --accent is 1.8:1 */
   --font-ui: "Inter", "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
   --font-mono: ui-monospace, "Cascadia Mono", "SFMono-Regular", Consolas, monospace;
   color-scheme: light;
@@ -38,6 +41,9 @@
   --topbar: rgba(15, 18, 24, 0.9);
   --shadow: none;
   --pitmark: #0f1218;
+  --good-text: #3ecf7e;
+  --bad-text: #ff6b66;
+  --sel-outline: #f5b800;
   color-scheme: dark;
 }
 * { box-sizing: border-box; }
@@ -104,7 +110,9 @@ select, input[type=number], input[type=text] { background: var(--bg); color: var
 .btn:hover { border-color: var(--muted); }
 .btn.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
 .btn.small { padding: 5px 10px; font-size: 0.88rem; }
-.btn:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--s1); outline-offset: 2px; }
+.btn:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible,
+[role=button]:focus-visible, [role=slider]:focus-visible, .steps li:focus-visible, .strip-cells i:focus-visible { outline: 2px solid var(--s1); outline-offset: 2px; z-index: 2; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 
 .lapline { display: flex; align-items: center; gap: 14px; margin: 6px 0 8px; }
 .lapline input { flex: 1; width: auto; }
@@ -178,7 +186,7 @@ table.results th:first-child, table.results td:first-child { text-align: left; }
 table.results th { color: var(--muted); font-weight: 600; font-size: 0.82rem; }
 table.results td { font-family: var(--font-mono); }
 table.results td:first-child { font-family: var(--font-ui); }
-.good { color: var(--green); } .bad { color: var(--soft); } .meh { color: var(--muted); }
+.good { color: var(--good-text); } .bad { color: var(--bad-text); } .meh { color: var(--muted); }
 
 .warn { background: rgba(255, 122, 26, 0.09); border: 1px solid rgba(255, 122, 26, 0.4); border-radius: 12px; padding: 12px 14px; font-size: 0.92rem; }
 .tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 18px 0; }
@@ -230,7 +238,7 @@ table.results td[colspan] { white-space: normal; text-align: left; }
 .presets { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 4px; }
 .preset { background: var(--card); border: 1px solid var(--line); color: var(--ink); border-radius: 10px; padding: 7px 12px; cursor: pointer; font: inherit; font-size: 0.86rem; text-align: left; box-shadow: var(--shadow); }
 .preset small { display: block; color: var(--muted); font-size: 0.74rem; }
-.preset.on { border-color: var(--accent); outline: 2px solid var(--accent); }
+.preset.on { border-color: var(--sel-outline); outline: 2px solid var(--sel-outline); }
 .hint { font-size: 0.84rem; color: var(--muted); background: var(--bg2); border: 1px dashed var(--line); border-radius: 10px; padding: 8px 12px; margin: 8px 0; }
 .hint b { color: var(--ink); }
 .story-box { background: var(--card); border-left: 4px solid var(--accent); border-radius: 8px; padding: 10px 14px; margin: 8px 0 12px; font-size: 0.92rem; box-shadow: var(--shadow); }
@@ -324,7 +332,7 @@ h4 small { color: var(--muted); font-weight: 400; font-size: 0.78rem; margin-lef
 .steps li { display: flex; gap: 8px; align-items: center; padding: 7px 10px; border: 1px solid var(--line); border-radius: 10px; cursor: pointer; background: var(--bg); font-size: 0.82rem; line-height: 1.25; }
 .steps li small { display: block; color: var(--muted); font-size: 0.72rem; }
 .steps li .n { display: inline-grid; place-items: center; width: 24px; height: 24px; flex: none; border-radius: 50%; background: var(--line); color: var(--ink); font-weight: 800; font-size: 0.8rem; }
-.steps li.on { border-color: var(--accent); outline: 2px solid var(--accent); background: var(--card); }
+.steps li.on { border-color: var(--sel-outline); outline: 2px solid var(--sel-outline); background: var(--card); }
 .steps li.on .n, .steps li.done .n { background: var(--accent); color: #111; }
 .math-body { min-height: 300px; }
 .mx-intro { color: var(--ink2); font-size: 0.92rem; margin-bottom: 10px; }

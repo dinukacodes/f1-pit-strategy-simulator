@@ -34,8 +34,8 @@
         const sum = r.laps.reduce((a, x) => a + x.time, 0), fuelOk = r.laps.every(x => x.fuel >= 0);
         const resets = r.laps[r.stops[0]].age === 0, same = F1.simulateAll(s1, P0, F1.drawScenarios(500, P0, 9)), same2 = F1.simulateAll(s1, P0, F1.drawScenarios(500, P0, 9));
         const crn0 = same.every((v, i) => v === same2[i]);
-        const invalid = F1.validateStrategy(F1.strategy([26], ["HARD", "HARD"]), P0) && F1.validateStrategy(F1.strategy([70], ["SOFT", "HARD"]), P0);
-        const ok = r.laps.length === 62 && Math.abs(sum - r.total) < 1e-9 && fuelOk && resets && crn0 && !!invalid;
+        const invalid = !F1.validateStrategy(F1.strategy([26], ["HARD", "HARD"]), P0) && !F1.validateStrategy(F1.strategy([70], ["SOFT", "HARD"]), P0) && !F1.validateStrategy(F1.strategy([10, 20, 30, 40], ["SOFT", "MEDIUM", "HARD", "MEDIUM", "HARD"]), P0);
+        const ok = r.laps.length === 62 && Math.abs(sum - r.total) < 1e-9 && fuelOk && resets && crn0 && invalid;
         return [ok, "62 laps, total = sum of laps (" + Math.abs(sum - r.total).toExponential(1) + " s), fuel ≥ 0, tyre age resets after a stop, identical strategies differ by exactly 0 under CRN, single-compound and out-of-range plans rejected"]; }],
       ["Box–Muller crew times pass a Kolmogorov–Smirnov test", () => {
         const rng = F1.makeRng(99, 0), n = 5000, z = [], c = []; for (let i = 0; i < n; i++) z.push(rng.normal()); for (let i = 0; i < n; i++) c.push(F1.crewTimeFromNormal(rng.normal(), P0));
