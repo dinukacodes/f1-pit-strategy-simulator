@@ -70,6 +70,10 @@ def default_params():
         crew_shift_s=2.0,               # [s] physical minimum stop
         crew_mu=-0.51,                  # [-] log-scale location (median extra ~0.6 s)
         crew_sigma=0.50,                # [-] log-scale spread
+        # reactive ("pit if neutralised") rule
+        react_delay_laps=1,             # [laps] laps between the neutralisation onset and the stop
+        # "geometry": alpha_s derived from t_pit_s / t_bypass_s; "fixed": alpha_s given directly
+        alpha_mode="geometry",
         random=True,                    # False -> deterministic benchmark mode
     )
     return derive_alphas(p)
@@ -82,8 +86,13 @@ PARAM_SOURCES = {
     "p_gs, p_gv, p_lap1_sc": "public data, rough (~7 SC onsets in ~370 laps, 2018-2025); calibrate with FastF1",
     "t_pit_s, t_bypass_s": "assumed (calibrate with FastF1 2025 PitInTime/PitOutTime)",
     "crew_*": "assumed, informed by published stationary times (DHL)",
+    "react_delay_laps": "assumed (1 lap: the call is made on the onset lap, the stop happens on the next lap)",
     "t0_s, offset_s, k_s_per_lap, eta, beta, gamma, sigma": "assumed (calibrate with FastF1 clean stints)",
 }
+
+
+DERIVED_KEYS = ("dT_green_s",)
+ALPHA_KEYS = ("alpha_vsc", "alpha_sc")
 
 
 def derive_alphas(p):
@@ -91,23 +100,48 @@ def derive_alphas(p):
 
     dT_G = T_pit - T_bypass; under neutralisation the bypassed section takes
     k_s * T_bypass while the speed-limited lane is unchanged, so
-    alpha_s = (k_s - 1) * T_bypass / dT_G.  Modifies and returns p.
+    alpha_s = (k_s - 1) * T_bypass / dT_G.  With p["alpha_mode"] == "fixed"
+    the alphas are kept as given (an empirical discount) and only dT_G is
+    re-derived. Raises ValueError for an impossible geometry or an alpha
+    outside [0, 1] (a stop can never cost less than its stationary time).
+    Modifies and returns p.
     """
     d_green = p["t_pit_s"] - p["t_bypass_s"]          # [s]
-    assert d_green > 0, "pit lane must be slower than the track"
+    if not d_green > 0:
+        raise ValueError("pit lane must be slower than the track: t_pit_s=%r <= t_bypass_s=%r"
+                         % (p["t_pit_s"], p["t_bypass_s"]))
     p["dT_green_s"] = d_green
-    p["alpha_vsc"] = (p["k_vsc"] - 1.0) * p["t_bypass_s"] / d_green
-    p["alpha_sc"] = (p["k_sc"] - 1.0) * p["t_bypass_s"] / d_green
+    if p.get("alpha_mode", "geometry") == "geometry":
+        p["alpha_vsc"] = (p["k_vsc"] - 1.0) * p["t_bypass_s"] / d_green
+        p["alpha_sc"] = (p["k_sc"] - 1.0) * p["t_bypass_s"] / d_green
+    for k in ALPHA_KEYS:
+        if not 0.0 <= p[k] <= 1.0:
+            raise ValueError("%s = %.4g is outside [0, 1]; check t_pit_s, t_bypass_s and k_s" % (k, p[k]))
     return p
 
 
 def with_params(p, **changes):
-    """Return a deep copy of p with changes applied (alphas re-derived unless overridden)."""
+    """Return a deep copy of p with changes applied, then re-derive dependent values.
+
+    * Unknown keys raise KeyError (a typo would otherwise be ignored silently).
+    * dT_green_s is always re-derived from t_pit_s - t_bypass_s and cannot be set.
+    * Giving alpha_sc or alpha_vsc switches to alpha_mode="fixed" (empirical
+      discount); otherwise the alphas follow the geometry if alpha_mode is
+      "geometry". Alphas must lie in [0, 1].
+    """
+    unknown = sorted(k for k in changes if k not in p)
+    if unknown:
+        raise KeyError("unknown parameter(s): %s" % ", ".join(unknown))
+    bad = [k for k in changes if k in DERIVED_KEYS]
+    if bad:
+        raise KeyError("%s is derived (t_pit_s - t_bypass_s) and cannot be set" % ", ".join(bad))
     q = copy.deepcopy(p)
     q.update(changes)
-    if "alpha_sc" not in changes and "alpha_vsc" not in changes:
-        derive_alphas(q)
-    return q
+    if any(k in changes for k in ALPHA_KEYS) and "alpha_mode" not in changes:
+        q["alpha_mode"] = "fixed"
+    if q.get("alpha_mode", "geometry") not in ("geometry", "fixed"):
+        raise ValueError("alpha_mode must be 'geometry' or 'fixed'")
+    return derive_alphas(q)
 
 
 # ---------------------------------------------------------------------------
@@ -381,8 +415,10 @@ def strategy(pit_laps, compounds, reactive_window=None, name=None):
     """Build a strategy dict.
 
     pit_laps: planned in-laps, compounds: one per stint. reactive_window=(a, b)
-    makes the FIRST stop move earlier to the first lap in [a, b] that is under
-    VSC/SC (pit if neutralised).
+    makes the FIRST stop move earlier when a VSC/SC starts in [a, b] (pit if
+    neutralised). With p["react_delay_laps"] = d the car stops d laps after
+    the onset, and only if the track is still neutralised then (see
+    reactive_stop_laps).
     """
     s = dict(pit_laps=list(pit_laps), compounds=list(compounds), reactive_window=reactive_window)
     if name is None:
@@ -393,21 +429,49 @@ def strategy(pit_laps, compounds, reactive_window=None, name=None):
     return s
 
 
-def validate_strategy(s, p):
-    """True if the strategy is legal: >= 2 dry compounds, increasing in-laps inside the race."""
-    laps, comps = s["pit_laps"], s["compounds"]
+def strategy_error(s, p):
+    """Why a strategy is illegal or cannot be simulated, or None if it is fine.
+
+    Rules: 1 to MAX_STOPS stops; one compound per stint; at least two different
+    dry compounds; integer in-laps strictly increasing inside 1..n_laps-1 (a stop
+    on the last lap would start a stint with no laps); a reactive window
+    1 <= a <= b <= first planned stop.
+    """
+    laps, comps = list(s["pit_laps"]), list(s["compounds"])
     n = p["n_laps"]
-    if len(comps) != len(laps) + 1 or len(laps) == 0:
-        return False
-    if any(c not in DRY_COMPOUNDS for c in comps) or len(set(comps)) < 2:
-        return False
-    if any(not (1 <= l <= n - 1) for l in laps) or any(b <= a for a, b in zip(laps, laps[1:])):
-        return False
+    if len(laps) == 0:
+        return "a strategy needs at least one stop (two different dry compounds are mandatory)"
+    if len(laps) > MAX_STOPS:
+        return "at most %d stops are supported, got %d" % (MAX_STOPS, len(laps))
+    if len(comps) != len(laps) + 1:
+        return "need one compound per stint: %d stops but %d compounds" % (len(laps), len(comps))
+    if any(c not in DRY_COMPOUNDS for c in comps):
+        return "compounds must be in %s" % (DRY_COMPOUNDS,)
+    if len(set(comps)) < 2:
+        return "use at least two different dry compounds"
+    if any(int(l) != l for l in laps):
+        return "pit laps must be whole laps"
+    if any(not (1 <= l <= n - 1) for l in laps):
+        return "pit laps must be inside 1..%d" % (n - 1)
+    if any(b <= a for a, b in zip(laps, laps[1:])):
+        return "pit laps must increase"
     w = s.get("reactive_window")
-    if w is not None:
-        if not (1 <= w[0] <= w[1] <= laps[0]):
-            return False
-    return True
+    if w is not None and not (1 <= w[0] <= w[1] <= laps[0]):
+        return "reactive window must satisfy 1 <= a <= b <= first planned stop"
+    return None
+
+
+def validate_strategy(s, p):
+    """True if the strategy is legal and can be simulated (see strategy_error)."""
+    return strategy_error(s, p) is None
+
+
+def check_strategy(s, p):
+    """Raise ValueError with the reason if the strategy is illegal; return s otherwise."""
+    err = strategy_error(s, p)
+    if err is not None:
+        raise ValueError("invalid strategy %r: %s" % (s.get("name", s), err))
+    return s
 
 
 # ---------------------------------------------------------------------------
@@ -450,17 +514,43 @@ def draw_scenarios(n_reps, p, seed):
     return dict(status=status, z_lap=z_lap, z_crew=z_crew)
 
 
-def _first_stop_laps(s, status):
+def reactive_stop_laps(status, window, planned, delay=0):
+    """First in-lap under the reactive rule, per replication (planned lap if it never fires).
+
+    The team sees a VSC/SC on a lap in [a, b] and calls the car in `delay` laps
+    later, provided the track is still neutralised then: the stop is on the
+    first lap l in [a + delay, min(b + delay, planned)] such that laps
+    l - delay .. l are all VSC/SC. delay = 0 is the original "stop on the
+    first neutralised lap" rule; delay = 1 models the call coming too late for
+    the pit entry on the lap the neutralisation starts.
+    """
+    status = np.asarray(status)
+    n, N = status.shape
+    a, b = window
+    d = int(delay)
+    first = np.full(n, planned, dtype=int)
+    neut = status != GREEN
+    run = np.zeros((n, N), dtype=int)                    # consecutive neutralised laps ending at lap l
+    run[:, 0] = neut[:, 0]
+    for l in range(1, N):
+        run[:, l] = np.where(neut[:, l], run[:, l - 1] + 1, 0)
+    lo, hi = a + d, min(b + d, planned)
+    if lo > hi:
+        return first
+    seg = run[:, lo - 1:hi] >= d + 1                     # laps lo..hi
+    hit = seg.any(axis=1)
+    first[hit] = lo + seg[hit].argmax(axis=1)
+    return first
+
+
+def _first_stop_laps(s, status, p=None):
     """Actual first in-lap per replication, applying the reactive rule if any."""
     n = status.shape[0]
-    first = np.full(n, s["pit_laps"][0], dtype=int)
     w = s.get("reactive_window")
-    if w is not None:
-        a, b = w
-        seg = status[:, a - 1:b] != GREEN                 # laps a..b
-        hit = seg.any(axis=1)
-        first[hit] = a + seg[hit].argmax(axis=1)
-    return first
+    if w is None:
+        return np.full(n, s["pit_laps"][0], dtype=int)
+    delay = 0 if p is None else p.get("react_delay_laps", 0)
+    return reactive_stop_laps(status, w, s["pit_laps"][0], delay)
 
 
 def simulate_scenarios(s, p, scen, return_details=False):
@@ -469,13 +559,14 @@ def simulate_scenarios(s, p, scen, return_details=False):
     Returns total race times [s] (n,), or a dict of per-lap arrays when
     return_details=True.
     """
+    check_strategy(s, p)
     status = scen["status"]
     n, N = status.shape
     noise_sd = p["sigma_s"] if p.get("random", True) else 0.0
     crew = crew_time_from_normal(scen["z_crew"], p) if p.get("random", True) else \
         np.full((n, MAX_STOPS), p["crew_shift_s"] + math.exp(p["crew_mu"]))
 
-    first = _first_stop_laps(s, status)
+    first = _first_stop_laps(s, status, p)
     later = np.array(s["pit_laps"][1:], dtype=int)
     stint = np.zeros(n, dtype=int)
     w = np.zeros(n)                                       # [s] tyre degradation
@@ -545,9 +636,10 @@ def simulate_race_loop(s, p, scen, i):
 
     Uses scenario row i, so it must reproduce simulate_scenarios exactly.
     """
+    check_strategy(s, p)
     N = p["n_laps"]
     status = scen["status"][i]
-    first = int(_first_stop_laps(s, scen["status"][i:i + 1])[0])
+    first = int(_first_stop_laps(s, scen["status"][i:i + 1], p)[0])
     stops = [first] + list(s["pit_laps"][1:])
     stint, w, total = 0, 0.0, 0.0
     phi_of = (1.0, p["phi_vsc"], p["phi_sc"])
@@ -623,18 +715,22 @@ class _Car:
     """State of one car inside the event loop."""
 
     def __init__(self, name, s, p, scen, i):
+        check_strategy(s, p)
         self.name, self.s, self.p = name, s, p
         self.status = scen["status"][i]
         self.z_lap, self.z_crew = scen["z_lap"][i], scen["z_crew"][i]
-        first = int(_first_stop_laps(s, scen["status"][i:i + 1])[0])
+        first = int(_first_stop_laps(s, scen["status"][i:i + 1], p)[0])
         self.stops = [first] + list(s["pit_laps"][1:])
         self.lap, self.stint, self.w = 0, 0, 0.0          # completed laps, stint index, wear [s]
         self.lap_start = 0.0                                # race clock at the start of the current lap
         self.line_times = []                                # race clock at each line crossing
         self.stack_wait = 0.0                               # [s] waited behind the team-mate in the box
         self.traffic = 0.0                                  # [s] lost stuck behind the team-mate
+        self.sc_closeup = 0.0                               # [s] gap closed up behind the Safety Car
         self.pending_line = None                            # scheduled crossing time of the current lap
         self.in_pit = False
+        self.pit_lap = False                                # True on an in-lap (no SC bunching on it)
+        self.neutral_stop = False                           # stopped during the current VSC/SC period
 
     def natural_lap(self, l):
         """Lap time [s] of lap l ignoring the other car (identical to the single-car model)."""
@@ -668,7 +764,9 @@ def simulate_team_race(sA, sB, p, scen_a, scen_b, i=0, log=None):
       * no passing on track: a car that starts a lap behind its team-mate cannot
         cross the line less than follow_gap_s behind it (traffic on rejoining is
         the same rule applied to the out-lap);
-      * Safety-Car bunching: on SC laps the trailing car closes up to sc_gap_s.
+      * Safety-Car bunching: on SC laps the trailing car closes up to sc_gap_s
+        behind its team-mate, unless it is on its in-lap or has stopped during
+        the current neutralisation (its pit loss is already discounted by alpha_SC).
     With interact=False none of these apply and each car reproduces
     simulate_scenarios exactly. Returns a dict of totals and delays [s].
     """
@@ -689,15 +787,20 @@ def simulate_team_race(sA, sB, p, scen_a, scen_b, i=0, log=None):
         car.lap_start = t
         l = car.lap + 1
         d = car.natural_lap(l)
+        if int(car.status[l - 1]) == GREEN:
+            car.neutral_stop = False
         if car.stint < len(car.stops) and l == car.stops[car.stint]:
             st = int(car.status[l - 1])
+            car.neutral_stop = car.neutral_stop or st != GREEN
             alpha = (0.0, q["alpha_vsc"], q["alpha_sc"])[st]
             car.transit = (1 - alpha) * q["dT_green_s"]
             car.in_pit = True
+            car.pit_lap = True
             car.pending_line = None
             push(t + d + car.transit / 2, "BOX_ARRIVE", k)
         else:
             car.in_pit = False
+            car.pit_lap = False
             car.pending_line = t + d
             push(t + d, "LINE", k)
 
@@ -737,20 +840,31 @@ def simulate_team_race(sA, sB, p, scen_a, scen_b, i=0, log=None):
             if t != car.pending_line:
                 continue                                    # superseded by a re-scheduled crossing
             l = car.lap + 1
-            if q["interact"] and other.lap == car.lap and other.pending_line is not None \
-                    and other.lap_start < car.lap_start and not other.in_pit:
-                st = int(car.status[l - 1])
-                gap = q["sc_gap_s"] if st == SC else q["follow_gap_s"]
-                limit = other.pending_line + gap
-                if st == SC and t > limit:
-                    t_new = limit                           # bunching behind the Safety Car
+            st = int(car.status[l - 1])
+            gap = q["sc_gap_s"] if st == SC else q["follow_gap_s"]
+            t_new = t
+            if q["interact"] and other.lap >= l and other.line_times[l - 1] > car.lap_start:
+                # the team-mate already finished lap l ahead of us (within one lap)
+                limit = other.line_times[l - 1] + gap
+                if st == SC and not car.pit_lap and not car.neutral_stop:
+                    # bunching behind the Safety Car: gaps that existed before the
+                    # neutralisation close up. A car that stopped during this period keeps
+                    # its pit loss, which alpha_SC has already discounted (no double count).
+                    t_new = limit
                 else:
                     t_new = max(t, limit)                   # cannot pass the team-mate on track
-                if t_new != t:
-                    car.traffic += t_new - t
-                    car.pending_line = t_new
-                    push(t_new, "LINE", k)
-                    continue
+            elif q["interact"] and other.lap == car.lap and other.pending_line is not None \
+                    and other.lap_start < car.lap_start and not other.in_pit:
+                # the team-mate is ahead on this lap and has not crossed yet: no passing
+                t_new = max(t, other.pending_line + gap)
+            if t_new > t:
+                car.traffic += t_new - t                    # held up: re-schedule the crossing
+                car.pending_line = t_new
+                push(t_new, "LINE", k)
+                continue
+            if t_new < t - 1e-9:
+                car.sc_closeup += t - t_new                 # closed up behind the SC: cross earlier, now
+                t = t_new
             car.lap += 1
             car.line_times.append(t)
             if log is not None:
@@ -762,7 +876,8 @@ def simulate_team_race(sA, sB, p, scen_a, scen_b, i=0, log=None):
     tA = cars[0].line_times[-1]
     tB = cars[1].line_times[-1] - q["grid_gap_s"]
     return dict(total_a=tA, total_b=tB, stack_delay_a=cars[0].stack_wait, stack_delay_b=cars[1].stack_wait,
-                traffic_a=cars[0].traffic, traffic_b=cars[1].traffic)
+                traffic_a=cars[0].traffic, traffic_b=cars[1].traffic,
+                sc_closeup_a=cars[0].sc_closeup, sc_closeup_b=cars[1].sc_closeup)
 
 
 def simulate_two_car_race(sA, sB, p, seed):
@@ -847,9 +962,11 @@ def exact_expected_total(s, p):
 # ---------------------------------------------------------------------------
 
 def mean_ci(x, level=0.95, z=None):
-    """Mean and normal-approximation CI (z = 1.96 for 95% unless given)."""
+    """Mean and normal-approximation CI at `level` (or with an explicit z, which wins)."""
     x = np.asarray(x, dtype=float)
-    z = 1.959964 if z is None else z
+    if z is None:
+        from statistics import NormalDist
+        z = NormalDist().inv_cdf(0.5 + level / 2)
     h = z * x.std(ddof=1) / math.sqrt(len(x))
     return x.mean(), x.mean() - h, x.mean() + h
 
