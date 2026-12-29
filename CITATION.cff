@@ -1,0 +1,15 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+title: "F1 Pit-Strategy Simulator: how much is a Safety Car worth?"
+type: software
+authors:
+  - name: "dinukacodes"
+repository-code: "https://github.com/dinukacodes/f1-pit-strategy-simulator"
+url: "https://pitstop-strategy-lab.pages.dev/"
+license: MIT
+abstract: "A Monte Carlo race simulator, calibrated on 16 Singapore Grands Prix and backtested on real results, that compares one-stop, two-stop and wait-for-a-Safety-Car pit strategies."
+keywords:
+  - formula-1
+  - monte-carlo-simulation
+  - markov-chain
+  - race-strategy

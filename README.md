@@ -2,7 +2,7 @@
 
 **A Monte Carlo race simulator, calibrated on 16 Singapore Grands Prix, that finds when a Formula 1 team should stop once, stop twice, or wait for a Safety Car.**
 
-**▶ Live demo: <https://pitstop-strategy-lab.pages.dev/>** (Cloudflare Pages) &nbsp; [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/dinukacodes/f1-pit-strategy-simulator/blob/main/notebook/f1-pit-strategy-simulator.ipynb) &nbsp; ![License: MIT](https://img.shields.io/badge/code-MIT-blue) ![Data: CC BY-NC-SA 4.0](https://img.shields.io/badge/data-CC%20BY--NC--SA%204.0-lightgrey)
+**▶ Live demo: <https://pitstop-strategy-lab.pages.dev/>** (Cloudflare Pages) &nbsp; [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/dinukacodes/f1-pit-strategy-simulator/blob/main/notebook/f1-pit-strategy-simulator.ipynb) &nbsp; [![CI](https://github.com/dinukacodes/f1-pit-strategy-simulator/actions/workflows/ci.yml/badge.svg)](https://github.com/dinukacodes/f1-pit-strategy-simulator/actions/workflows/ci.yml) &nbsp; ![License: MIT](https://img.shields.io/badge/code-MIT-blue) ![Data: CC BY-NC-SA 4.0](https://img.shields.io/badge/data-CC%20BY--NC--SA%204.0-lightgrey)
 
 [![The web demo](figures/screenshots/hero.png)](https://pitstop-strategy-lab.pages.dev/)
 
@@ -11,6 +11,10 @@
 Fresh tyres are faster, but changing them costs about 20 seconds driving through the speed-limited pit lane. When a **Safety Car** (SC) or **Virtual Safety Car** (VSC) neutralises the race, everyone on track slows down but the pit lane does not, so a stop suddenly becomes cheap. Singapore is the extreme case: every race from 2008 to 2023 had at least one Safety Car, and 2024 and 2025 had none.
 
 **Question.** For a 62-lap Singapore race, how does the expected race-time difference (with 95% confidence intervals) between the best **one-stop**, the best **two-stop** and a **pit-if-neutralised** strategy change with the per-lap Safety-Car probability $P_{GS}$, and where does the best choice switch? As an extension: when *both* team cars want the same cheap stop, is queueing in one pit box worth it?
+
+> **Correction (29 December 2026).** A [backtest against real race results](BACKTEST.md) found that the calibration overstates how much cheaper a Safety-Car stop is: the discount should be about 0.45, not 0.71. The calibrated advantage of waiting for a Safety Car is then about **0.9 s, not 2.4 s**. The calibrated results below, the notebook and THEORY.md still show the original numbers.
+>
+> The live demo may lag behind this repository. The current build is in `docs/`.
 
 ## Quick start
 
@@ -93,6 +97,8 @@ This project applies **numerical solution of ordinary differential equations** (
 
 ![Calibration](figures/calibration_real_data.png)
 
+**Backtest on real results** ([BACKTEST.md](BACKTEST.md), protocol committed before the results): mixed. SC stops are cheaper, and that helped predict who came out ahead in Melbourne and Montreal, two circuits the model had not seen (17 of 24 contested pairs with the corrected discount). As originally calibrated it did no better than chance at Singapore (21 of 42), and waiting gave no measurable gain in finishing position.
+
 **Team extension:** when both cars stop under the same neutralisation, the second car queues for about 3.3 s. With Safety-Car bunching working, leaving car B out is now slightly better for the team than double-stacking, by 0.37 s [0.27, 0.48] per race at the baseline rate. Both reactive team policies beat fixed plans by about 2–2.5 s at the baseline rate.
 
 ![Team model](figures/team_double_stack.png)
@@ -123,8 +129,9 @@ An optimal reactive policy by dynamic programming over (lap, status, tyre age, s
 ```
 ├── README.md            ├── THEORY.md        ├── USER_GUIDE.md     ├── REFERENCES.md     ├── LICENSE
 ├── notebook/            f1-pit-strategy-simulator.ipynb (generated from src/ by tools/build_notebook.py)
-├── src/                 f1sim.py (model, solvers, Markov chain, Monte Carlo, team DES) · calibrate.py
-├── data/                Singapore race data (CC BY-NC-SA 4.0) + README
+├── src/                 f1sim.py (model, solvers, Markov chain, Monte Carlo, team DES) · calibrate.py · backtest.py
+├── BACKTEST.md          test against real race results: protocol and outcome
+├── data/                Singapore, Melbourne and Montreal race data (CC BY-NC-SA 4.0) + README
 ├── figures/             verification and result plots, demo screenshots
 ├── docs/                Cloudflare Pages build of the web demo
 ├── web/                 demo source (HTML, JS port of the model, build and port-verification tools)
@@ -148,7 +155,7 @@ This project was built with substantial help from AI coding assistants (Anthropi
 
 ## Licence and data
 
-* **Code:** [MIT](LICENSE).
+* **Code:** [MIT](LICENSE). To cite it, see [CITATION.cff](CITATION.cff).
 * **Data** in `data/`: derived from [Jolpica-F1](https://github.com/jolpica/jolpica-f1) and [OpenF1](https://openf1.org), licensed **CC BY-NC-SA 4.0** (non-commercial, share-alike). See [data/README.md](data/README.md).
 * KaTeX (MIT) is bundled in `docs/vendor/` for offline maths rendering.
 * This is an independent project, not affiliated with Formula 1, the FIA or any team.

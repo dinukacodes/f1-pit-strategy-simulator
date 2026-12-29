@@ -1,0 +1,275 @@
+year,driver,grid,position,laps,status
+2011,button,7,1,70,Finished
+2011,vettel,1,2,70,Finished
+2011,webber,4,3,70,Finished
+2011,michael_schumacher,8,4,70,Finished
+2011,petrov,10,5,70,Finished
+2011,massa,3,6,70,Finished
+2011,kobayashi,13,7,70,Finished
+2011,alguersuari,24,8,70,Finished
+2011,barrichello,16,9,70,Finished
+2011,buemi,15,10,70,Finished
+2011,rosberg,6,11,70,Finished
+2011,rosa,17,12,70,Finished
+2011,liuzzi,20,13,69,+1 Lap
+2011,ambrosio,23,14,69,+1 Lap
+2011,glock,21,15,69,+1 Lap
+2011,trulli,18,16,69,+1 Lap
+2011,karthikeyan,22,17,69,+1 Lap
+2011,resta,11,18,67,Accident
+2011,maldonado,12,19,61,Retired
+2011,heidfeld,9,20,55,Accident
+2011,sutil,14,21,49,Accident
+2011,alonso,2,22,36,Collision
+2011,kovalainen,19,23,28,Transmission
+2011,hamilton,5,24,7,Collision
+2012,hamilton,2,1,70,Finished
+2012,grosjean,7,2,70,Finished
+2012,perez,15,3,70,Finished
+2012,vettel,1,4,70,Finished
+2012,alonso,3,5,70,Finished
+2012,rosberg,5,6,70,Finished
+2012,webber,4,7,70,Finished
+2012,raikkonen,12,8,70,Finished
+2012,kobayashi,11,9,70,Finished
+2012,massa,6,10,70,Finished
+2012,resta,8,11,70,Finished
+2012,hulkenberg,13,12,70,Finished
+2012,maldonado,22,13,70,Finished
+2012,ricciardo,14,14,70,Finished
+2012,vergne,19,15,69,+1 Lap
+2012,button,10,16,69,+1 Lap
+2012,bruno_senna,16,17,69,+1 Lap
+2012,kovalainen,17,18,69,+1 Lap
+2012,petrov,18,19,69,+1 Lap
+2012,pic,23,20,69,+3 Laps
+2012,glock,21,21,56,Suspension
+2012,michael_schumacher,9,22,43,Rear wing
+2012,rosa,20,23,24,Brakes
+2012,karthikeyan,24,24,22,Suspension
+2013,vettel,1,1,70,Finished
+2013,alonso,6,2,70,Finished
+2013,hamilton,2,3,70,Finished
+2013,webber,5,4,70,Finished
+2013,rosberg,4,5,70,Finished
+2013,vergne,7,6,69,+1 Lap
+2013,resta,17,7,69,+1 Lap
+2013,massa,16,8,69,+1 Lap
+2013,raikkonen,10,9,69,+1 Lap
+2013,sutil,8,10,69,+1 Lap
+2013,perez,12,11,69,+1 Lap
+2013,button,14,12,69,+1 Lap
+2013,grosjean,22,13,69,+1 Lap
+2013,bottas,3,14,69,+1 Lap
+2013,ricciardo,11,15,68,+2 Laps
+2013,maldonado,13,16,68,+2 Laps
+2013,jules_bianchi,19,17,68,+2 Laps
+2013,pic,18,18,67,+3 Laps
+2013,chilton,20,19,67,+3 Laps
+2013,gutierrez,15,20,63,Accident
+2013,hulkenberg,9,21,45,Collision
+2013,garde,21,22,43,Collision
+2014,ricciardo,6,1,70,Finished
+2014,rosberg,1,2,70,Finished
+2014,vettel,3,3,70,Finished
+2014,button,9,4,70,Finished
+2014,hulkenberg,11,5,70,Finished
+2014,alonso,7,6,70,Finished
+2014,bottas,4,7,70,Finished
+2014,vergne,8,8,70,Finished
+2014,kevin_magnussen,12,9,70,Finished
+2014,raikkonen,10,10,70,Finished
+2014,perez,13,11,69,Collision
+2014,massa,5,12,69,Collision
+2014,sutil,16,13,69,+1 Lap
+2014,gutierrez,22,14,64,ERS
+2014,grosjean,14,15,59,Rear wing
+2014,kvyat,15,16,47,Drivetrain
+2014,hamilton,2,17,46,Brakes
+2014,kobayashi,21,18,23,Suspension
+2014,maldonado,17,19,21,Power Unit
+2014,ericsson,20,20,7,Turbo
+2014,chilton,18,21,0,Collision
+2014,jules_bianchi,19,22,0,Collision
+2015,hamilton,1,1,70,Finished
+2015,rosberg,2,2,70,Finished
+2015,bottas,4,3,70,Finished
+2015,raikkonen,3,4,70,Finished
+2015,vettel,18,5,70,Finished
+2015,massa,15,6,70,Finished
+2015,maldonado,6,7,70,Finished
+2015,hulkenberg,7,8,69,+1 Lap
+2015,kvyat,8,9,69,+1 Lap
+2015,grosjean,5,10,69,+1 Lap
+2015,perez,10,11,69,+1 Lap
+2015,sainz,11,12,69,+1 Lap
+2015,ricciardo,9,13,69,+1 Lap
+2015,ericsson,12,14,69,+1 Lap
+2015,max_verstappen,19,15,69,+1 Lap
+2015,nasr,14,16,68,+2 Laps
+2015,stevens,17,17,66,+4 Laps
+2015,merhi,16,18,57,Retired
+2015,button,20,19,54,Retired
+2015,alonso,13,20,44,Engine
+2016,hamilton,1,1,70,Finished
+2016,vettel,3,2,70,Finished
+2016,bottas,7,3,70,Finished
+2016,max_verstappen,5,4,70,Finished
+2016,rosberg,2,5,70,Finished
+2016,raikkonen,6,6,70,Finished
+2016,ricciardo,4,7,70,Finished
+2016,hulkenberg,9,8,69,+1 Lap
+2016,sainz,20,9,69,+1 Lap
+2016,perez,11,10,69,+1 Lap
+2016,alonso,10,11,69,+1 Lap
+2016,kvyat,15,12,69,+1 Lap
+2016,gutierrez,13,13,68,+2 Laps
+2016,grosjean,14,14,68,+2 Laps
+2016,ericsson,21,15,68,+2 Laps
+2016,kevin_magnussen,22,16,68,+2 Laps
+2016,wehrlein,17,17,68,+2 Laps
+2016,nasr,18,18,68,+2 Laps
+2016,haryanto,19,19,68,+2 Laps
+2016,massa,8,20,35,Retired
+2016,jolyon_palmer,16,21,16,Retired
+2016,button,12,22,9,Power Unit
+2017,hamilton,1,1,70,Finished
+2017,bottas,3,2,70,Finished
+2017,ricciardo,6,3,70,Finished
+2017,vettel,2,4,70,Finished
+2017,perez,8,5,70,Finished
+2017,ocon,9,6,70,Finished
+2017,raikkonen,4,7,70,Finished
+2017,hulkenberg,10,8,70,Finished
+2017,stroll,17,9,69,+1 Lap
+2017,grosjean,14,10,69,+1 Lap
+2017,jolyon_palmer,15,11,69,+1 Lap
+2017,kevin_magnussen,18,12,69,+1 Lap
+2017,ericsson,19,13,69,+1 Lap
+2017,vandoorne,16,14,69,+1 Lap
+2017,wehrlein,20,15,68,+2 Laps
+2017,alonso,12,16,66,Power Unit
+2017,kvyat,11,17,54,Power Unit
+2017,max_verstappen,5,18,10,Electrical
+2017,massa,7,19,0,Collision
+2017,sainz,13,20,0,Collision
+2018,vettel,1,1,68,Finished
+2018,bottas,2,2,68,Finished
+2018,max_verstappen,3,3,68,Finished
+2018,ricciardo,6,4,68,Finished
+2018,hamilton,4,5,68,Finished
+2018,raikkonen,5,6,68,Finished
+2018,hulkenberg,7,7,67,+1 Lap
+2018,sainz,9,8,67,+1 Lap
+2018,ocon,8,9,67,+1 Lap
+2018,leclerc,13,10,67,+1 Lap
+2018,gasly,16,11,67,+1 Lap
+2018,grosjean,20,12,67,+1 Lap
+2018,kevin_magnussen,11,13,67,+1 Lap
+2018,perez,10,14,67,+1 Lap
+2018,ericsson,19,15,66,+2 Laps
+2018,vandoorne,15,16,66,+2 Laps
+2018,sirotkin,18,17,66,+2 Laps
+2018,alonso,14,18,40,Exhaust
+2018,brendon_hartley,12,19,0,Collision
+2018,stroll,17,20,0,Collision
+2019,hamilton,2,1,70,Finished
+2019,vettel,1,2,70,Finished
+2019,leclerc,3,3,70,Finished
+2019,bottas,6,4,70,Finished
+2019,max_verstappen,9,5,70,Finished
+2019,ricciardo,4,6,69,+1 Lap
+2019,hulkenberg,7,7,69,+1 Lap
+2019,gasly,5,8,69,+1 Lap
+2019,stroll,17,9,69,+1 Lap
+2019,kvyat,10,10,69,+1 Lap
+2019,sainz,11,11,69,+1 Lap
+2019,perez,15,12,69,+1 Lap
+2019,giovinazzi,12,13,69,+1 Lap
+2019,grosjean,14,14,69,+1 Lap
+2019,raikkonen,16,15,69,+1 Lap
+2019,russell,18,16,68,+2 Laps
+2019,kevin_magnussen,0,17,68,+2 Laps
+2019,kubica,19,18,67,+3 Laps
+2019,albon,13,19,59,Collision damage
+2019,norris,8,20,8,Suspension
+2022,max_verstappen,1,1,70,Finished
+2022,sainz,3,2,70,Finished
+2022,hamilton,4,3,70,Finished
+2022,russell,8,4,70,Finished
+2022,leclerc,19,5,70,Finished
+2022,ocon,7,6,70,Finished
+2022,bottas,11,7,70,Finished
+2022,zhou,10,8,70,Finished
+2022,alonso,2,9,70,Finished
+2022,stroll,17,10,70,Finished
+2022,ricciardo,9,11,70,Finished
+2022,vettel,16,12,70,Finished
+2022,albon,12,13,70,Finished
+2022,gasly,15,14,70,Finished
+2022,norris,14,15,70,Finished
+2022,latifi,18,16,70,Finished
+2022,kevin_magnussen,5,17,70,Finished
+2022,tsunoda,20,18,47,Accident
+2022,mick_schumacher,6,19,18,Engine
+2022,perez,13,20,7,Gearbox
+2023,max_verstappen,1,1,70,Finished
+2023,alonso,2,2,70,Finished
+2023,hamilton,3,3,70,Finished
+2023,leclerc,10,4,70,Finished
+2023,sainz,11,5,70,Finished
+2023,perez,12,6,70,Finished
+2023,albon,9,7,70,Finished
+2023,ocon,6,8,70,Finished
+2023,stroll,16,9,70,Finished
+2023,bottas,14,10,70,Finished
+2023,piastri,8,11,70,Finished
+2023,gasly,15,12,70,Finished
+2023,norris,7,13,70,Finished
+2023,tsunoda,19,14,70,Finished
+2023,hulkenberg,5,15,69,Lapped
+2023,zhou,20,16,69,Lapped
+2023,kevin_magnussen,13,17,69,Lapped
+2023,de_vries,17,18,69,Lapped
+2023,russell,4,19,53,Retired
+2023,sargeant,18,20,6,Retired
+2024,max_verstappen,2,1,70,Finished
+2024,norris,3,2,70,Finished
+2024,russell,1,3,70,Finished
+2024,hamilton,7,4,70,Finished
+2024,piastri,4,5,70,Finished
+2024,alonso,6,6,70,Finished
+2024,stroll,9,7,70,Finished
+2024,ricciardo,5,8,70,Finished
+2024,gasly,15,9,70,Finished
+2024,ocon,18,10,70,Finished
+2024,hulkenberg,17,11,70,Finished
+2024,kevin_magnussen,14,12,70,Finished
+2024,bottas,19,13,70,Finished
+2024,tsunoda,8,14,70,Finished
+2024,zhou,20,15,69,Lapped
+2024,sainz,12,16,52,Retired
+2024,albon,10,17,52,Retired
+2024,perez,16,18,51,Retired
+2024,leclerc,11,19,40,Retired
+2024,sargeant,13,20,23,Retired
+2025,russell,1,1,70,Finished
+2025,max_verstappen,2,2,70,Finished
+2025,antonelli,4,3,70,Finished
+2025,piastri,3,4,70,Finished
+2025,leclerc,8,5,70,Finished
+2025,hamilton,5,6,70,Finished
+2025,alonso,6,7,70,Finished
+2025,hulkenberg,11,8,70,Finished
+2025,ocon,14,9,69,Lapped
+2025,sainz,16,10,69,Lapped
+2025,bearman,13,11,69,Lapped
+2025,tsunoda,18,12,69,Lapped
+2025,colapinto,10,13,69,Lapped
+2025,bortoleto,15,14,69,Lapped
+2025,gasly,20,15,69,Lapped
+2025,hadjar,12,16,69,Lapped
+2025,stroll,17,17,69,Lapped
+2025,norris,7,18,66,Finished
+2025,lawson,19,19,53,Retired
+2025,albon,9,20,46,Retired
