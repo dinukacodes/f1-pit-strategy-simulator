@@ -23,3 +23,7 @@
 **Unseen circuits.** The rules are applied unchanged, with the *Singapore* discount and each race's own Green stop cost, to Albert Park (Melbourne) and Circuit Gilles Villeneuve (Montreal), chosen in advance as long-running circuits with frequent Safety Cars.
 
 Results are reported whether or not the model passes.
+
+## Amendment 1 (after the Singapore run, before any data from the other circuits was fetched)
+
+The Singapore run exposed a flaw in how the SC stop cost was measured: it was compared with the median lap of *all* cars on those laps, and when most of the field stops under the SC that median is made of stopping cars. Measured against cars that did **not** stop on those laps, the discount is much smaller. For the unseen circuits, tests 1 and 2 are therefore run with both Singapore discounts: the original one (0.71) and the one measured against non-stopping cars (0.36). SC stop costs at every circuit are measured against non-stopping cars (at least three needed). Test 3 does not use the discount and is unchanged.
