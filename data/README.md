@@ -1,6 +1,6 @@
 # Data: sources, contents and licence
 
-All files are small CSV extracts for the **Singapore Grand Prix** (Marina Bay), used by `src/calibrate.py` and notebook §6.7–6.8. The notebook reads them locally, or from this repository on GitHub when it runs in Colab, so no API calls are needed to run it.
+All files are small CSV extracts, mainly for the **Singapore Grand Prix** (Marina Bay), used by `src/calibrate.py` and notebook §6.7–6.8. The notebook reads them locally, or from this repository on GitHub when it runs in Colab, so no API calls are needed to run it.
 
 ## Sources and licence
 
@@ -25,6 +25,7 @@ Accessed 24 November 2026 with `tools/fetch_race_data.py` (Jolpica) and `tools/f
 | `openf1_laps.csv` | 3,499 | `year, driver_number, lap, lap_s, pit_out_lap` | Lap times for the tyre-wear fit. |
 | `openf1_pit.csv` | 71 | `year, driver_number, lap, lane_s, stop_s` | `stop_s` is the stationary time (2025 only), used for the crew-time distribution. |
 | `openf1_race_control.csv` | 6 | `year, lap, category, flag, message` | Safety Car and VSC messages, used to validate the inferred track status. 2024 and 2025 had none. |
+| `melbourne_*.csv`, `montreal_*.csv` | | as the four `singapore_*.csv` files | Albert Park and Circuit Gilles Villeneuve, 2011–2025 without 2020–21 (13 races each), from Jolpica-F1. Used only by `src/backtest.py`. Accessed 29 December 2026 with `tools/fetch_race_data.py --circuit albert_park --name melbourne` and `--circuit villeneuve --name montreal`. |
 
 ## How the data are used
 

@@ -1,5 +1,5 @@
 """
-fetch_race_data.py - download Singapore Grand Prix lap and pit-stop data from the
+fetch_race_data.py - download lap and pit-stop data for one circuit (default: Singapore) from the
 Jolpica F1 API (the open successor of the Ergast motor-racing API) into data/.
 
 Standard library only. Needs internet access; respects the API's rate limit
@@ -11,7 +11,8 @@ Writes:
   data/singapore_pit_stops.csv  year, driver, stop, lap, pitlane_s    (pit-lane entry -> exit)
   data/singapore_results.csv    year, driver, grid, position, laps, status
 
-Usage:  python tools/fetch_race_data.py [--years 2008 ... 2025]
+Usage:  python tools/fetch_race_data.py [--years 2008 ... 2025] [--circuit marina_bay --name singapore]
+For another circuit, --name sets the file prefix instead of "singapore".
 Track status (Green / VSC / SC per lap) is not in this API; src/calibrate.py
 infers it from the lap times (see THEORY.md, "Real-data calibration").
 """
@@ -70,13 +71,15 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--years", type=int, nargs="*", default=YEARS)
     ap.add_argument("--out", default=os.path.join(ROOT, "data"))
+    ap.add_argument("--circuit", default="marina_bay", help="Jolpica circuit id")
+    ap.add_argument("--name", default="singapore", help="prefix of the output files")
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
     races, laps, pits, results = [], [], [], []
     for y in a.years:
-        rr = get("%s/%d/circuits/marina_bay/races.json" % (BASE, y))["RaceTable"]["Races"]
+        rr = get("%s/%d/circuits/%s/races.json" % (BASE, y, a.circuit))["RaceTable"]["Races"]
         if not rr:
-            print(y, "no Singapore race")
+            print(y, "no race")
             continue
         rnd = int(rr[0]["round"])
         res = get("%s/%d/%d/results.json?limit=40" % (BASE, y, rnd))["RaceTable"]["Races"][0]["Results"]
@@ -114,10 +117,10 @@ def main():
             w.writerows(rows)
         print("wrote", name, len(rows), "rows")
 
-    write("singapore_races.csv", races)
-    write("singapore_laps.csv", laps)
-    write("singapore_pit_stops.csv", pits)
-    write("singapore_results.csv", results)
+    write(a.name + "_races.csv", races)
+    write(a.name + "_laps.csv", laps)
+    write(a.name + "_pit_stops.csv", pits)
+    write(a.name + "_results.csv", results)
 
 
 if __name__ == "__main__":

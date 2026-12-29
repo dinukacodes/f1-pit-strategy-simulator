@@ -2,7 +2,7 @@
 
 **A Monte Carlo race simulator, calibrated on 16 Singapore Grands Prix, that finds when a Formula 1 team should stop once, stop twice, or wait for a Safety Car.**
 
-**▶ Live demo: <https://pitstop-strategy-lab.pages.dev/>** (Cloudflare Pages) &nbsp; [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/dinukacodes/f1-pit-strategy-simulator/blob/main/notebook/f1-pit-strategy-simulator.ipynb) &nbsp; ![License: MIT](https://img.shields.io/badge/code-MIT-blue) ![Data: CC BY-NC-SA 4.0](https://img.shields.io/badge/data-CC%20BY--NC--SA%204.0-lightgrey)
+**▶ Live demo: <https://pitstop-strategy-lab.pages.dev/>** (Cloudflare Pages) &nbsp; [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/dinukacodes/f1-pit-strategy-simulator/blob/main/notebook/f1-pit-strategy-simulator.ipynb) &nbsp; [![CI](https://github.com/dinukacodes/f1-pit-strategy-simulator/actions/workflows/ci.yml/badge.svg)](https://github.com/dinukacodes/f1-pit-strategy-simulator/actions/workflows/ci.yml) &nbsp; ![License: MIT](https://img.shields.io/badge/code-MIT-blue) ![Data: CC BY-NC-SA 4.0](https://img.shields.io/badge/data-CC%20BY--NC--SA%204.0-lightgrey)
 
 [![The web demo](figures/screenshots/hero.png)](https://pitstop-strategy-lab.pages.dev/)
 
@@ -11,6 +11,8 @@
 Fresh tyres are faster, but changing them costs about 20 seconds driving through the speed-limited pit lane. When a **Safety Car** (SC) or **Virtual Safety Car** (VSC) neutralises the race, everyone on track slows down but the pit lane does not, so a stop suddenly becomes cheap. Singapore is the extreme case: every race from 2008 to 2023 had at least one Safety Car, and 2024 and 2025 had none.
 
 **Question.** For a 62-lap Singapore race, how does the expected race-time difference (with 95% confidence intervals) between the best **one-stop**, the best **two-stop** and a **pit-if-neutralised** strategy change with the per-lap Safety-Car probability $P_{GS}$, and where does the best choice switch? As an extension: when *both* team cars want the same cheap stop, is queueing in one pit box worth it?
+
+> **Corrected on 29 December 2026.** Earlier versions said that waiting for a Safety Car was worth about 2.4 s. A [backtest against real race results](BACKTEST.md) showed that the Safety-Car pit-stop discount had been overestimated (0.71, now 0.45), and the figure is now about **0.9 s**. The live demo may lag behind this repository; the current build is in `docs/`.
 
 ## Quick start
 
@@ -87,11 +89,13 @@ This project applies **numerical solution of ordinary differential equations** (
 
 * The data confirm the SC onset rate: $\hat P_{GS}=0.023$, 95% interval [0.015, 0.035] (0.017–0.026 across plausible classification thresholds). SCs last at least 2 laps, 3.7 on average, and 3 of 16 races had a lap-1 SC.
 * **Tyre wear and fuel are estimated together** (driver × race fixed effects: tyre age resets at a stop, the race lap does not). The race-lap trend is −0.051 s/lap and wear is about **0.052 s/lap (MEDIUM) and 0.053 s/lap (HARD)**, with driver × race clustered SEs of about 0.006. The SOFT rate is still assumed (21 stints).
-* SC laps run at **1.38×** Green pace, not 1.60×. The measured 2025 pit lane (21.4 s drive-through, 24.1 s with the stop) implies almost no geometric SC discount, but real SC stops are much cheaper: the **empirical discount is 0.71** [0.59, 0.85] (six dry races, values in [0, 1]).
-* With these values, **pit-if-neutralised is the best plan, about 2.4 s faster than the best one-stop** [2.3, 2.5] with a one-lap reaction delay (2.6 s with none, 1.6 s with two laps). It wins at every $P_{GS}>0$ and is best in **97%** of 300 parameter draws.
+* SC laps run at **1.38×** Green pace, not 1.60×. The measured 2025 pit lane (21.4 s drive-through, 24.1 s with the stop) implies almost no geometric SC discount, but real SC stops are much cheaper: the **empirical discount is 0.45** [0.31, 0.51] (seven dry races, measured against cars that stayed out).
+* With these values, **pit-if-neutralised is the best plan, about 0.9 s faster than the best one-stop** [0.8, 1.0] with a one-lap reaction delay (0.7 s with none, 0.6 s with two laps). It wins at every $P_{GS}>0$ tested and is best in **95%** of 300 parameter draws, but the 90% range of its advantage (0.0 to 1.3 s) reaches zero.
 * **Held-out validation (raw lap times, fit 2023–24, test 2025):** across a pit stop the model predicts the lap-time jump with RMSE 1.17 s, against 2.00 s for a flat line and 1.73 s for fuel only, and it wins in every leave-one-season-out split. Within a stint, fuel gain and wear cancel, so a flat line does as well or better (1.14 s vs 1.25 s). The SC-duration law fitted on 2008–17 passes on 2018–25 (KS p = 0.74). The 2008–17 onset rate predicts 8.7 SCs for 2018–25, and 6 were observed (p = 0.50).
 
 ![Calibration](figures/calibration_real_data.png)
+
+**Backtest on real results** ([BACKTEST.md](BACKTEST.md), protocol committed before the results): mixed. SC stops are cheaper, and that helped predict who came out ahead in Melbourne and Montreal, two circuits the model had not seen (17 of 24 contested pairs with the corrected discount). As first calibrated it did no better than chance at Singapore (21 of 42), and waiting gave no measurable gain in finishing position.
 
 **Team extension:** when both cars stop under the same neutralisation, the second car queues for about 3.3 s. With Safety-Car bunching working, leaving car B out is now slightly better for the team than double-stacking, by 0.37 s [0.27, 0.48] per race at the baseline rate. Both reactive team policies beat fixed plans by about 2–2.5 s at the baseline rate.
 
@@ -102,7 +106,7 @@ This project applies **numerical solution of ordinary differential equations** (
 
 ### Limitations
 
-Single objective (expected race time, not position); no full-field traffic (the team model covers team-mates only); track status inferred from lap times, since the public data has no status flag; compound pace offsets and the SOFT wear rate are still assumed; the SC discount $\alpha_{SC}$ is empirical and rests on six races, and $\alpha_{VSC}$ is scaled from it; the 2025 pit-lane speed applies throughout; no weather or red flags.
+Single objective (expected race time, not position); no full-field traffic (the team model covers team-mates only); track status inferred from lap times, since the public data has no status flag; compound pace offsets and the SOFT wear rate are still assumed; the SC discount $\alpha_{SC}$ is empirical and rests on seven races, and $\alpha_{VSC}$ is scaled from it; the 2025 pit-lane speed applies throughout; no weather or red flags.
 
 ### Future work
 
@@ -123,8 +127,9 @@ An optimal reactive policy by dynamic programming over (lap, status, tyre age, s
 ```
 ├── README.md            ├── THEORY.md        ├── USER_GUIDE.md     ├── REFERENCES.md     ├── LICENSE
 ├── notebook/            f1-pit-strategy-simulator.ipynb (generated from src/ by tools/build_notebook.py)
-├── src/                 f1sim.py (model, solvers, Markov chain, Monte Carlo, team DES) · calibrate.py
-├── data/                Singapore race data (CC BY-NC-SA 4.0) + README
+├── src/                 f1sim.py (model, solvers, Markov chain, Monte Carlo, team DES) · calibrate.py · backtest.py
+├── BACKTEST.md          test against real race results: protocol and outcome
+├── data/                Singapore, Melbourne and Montreal race data (CC BY-NC-SA 4.0) + README
 ├── figures/             verification and result plots, demo screenshots
 ├── docs/                Cloudflare Pages build of the web demo
 ├── web/                 demo source (HTML, JS port of the model, build and port-verification tools)
@@ -148,7 +153,7 @@ This project was built with substantial help from AI coding assistants (Anthropi
 
 ## Licence and data
 
-* **Code:** [MIT](LICENSE).
+* **Code:** [MIT](LICENSE). To cite it, see [CITATION.cff](CITATION.cff).
 * **Data** in `data/`: derived from [Jolpica-F1](https://github.com/jolpica/jolpica-f1) and [OpenF1](https://openf1.org), licensed **CC BY-NC-SA 4.0** (non-commercial, share-alike). See [data/README.md](data/README.md).
 * KaTeX (MIT) is bundled in `docs/vendor/` for offline maths rendering.
 * This is an independent project, not affiliated with Formula 1, the FIA or any team.
