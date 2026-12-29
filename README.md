@@ -12,9 +12,7 @@ Fresh tyres are faster, but changing them costs about 20 seconds driving through
 
 **Question.** For a 62-lap Singapore race, how does the expected race-time difference (with 95% confidence intervals) between the best **one-stop**, the best **two-stop** and a **pit-if-neutralised** strategy change with the per-lap Safety-Car probability $P_{GS}$, and where does the best choice switch? As an extension: when *both* team cars want the same cheap stop, is queueing in one pit box worth it?
 
-> **Correction (29 December 2026).** A [backtest against real race results](BACKTEST.md) found that the calibration overstates how much cheaper a Safety-Car stop is: the discount should be about 0.45, not 0.71. The calibrated advantage of waiting for a Safety Car is then about **0.9 s, not 2.4 s**. The calibrated results below, the notebook and THEORY.md still show the original numbers.
->
-> The live demo may lag behind this repository. The current build is in `docs/`.
+> **Corrected on 29 December 2026.** Earlier versions said that waiting for a Safety Car was worth about 2.4 s. A [backtest against real race results](BACKTEST.md) showed that the Safety-Car pit-stop discount had been overestimated (0.71, now 0.45), and the figure is now about **0.9 s**. The live demo may lag behind this repository; the current build is in `docs/`.
 
 ## Quick start
 
@@ -91,13 +89,13 @@ This project applies **numerical solution of ordinary differential equations** (
 
 * The data confirm the SC onset rate: $\hat P_{GS}=0.023$, 95% interval [0.015, 0.035] (0.017–0.026 across plausible classification thresholds). SCs last at least 2 laps, 3.7 on average, and 3 of 16 races had a lap-1 SC.
 * **Tyre wear and fuel are estimated together** (driver × race fixed effects: tyre age resets at a stop, the race lap does not). The race-lap trend is −0.051 s/lap and wear is about **0.052 s/lap (MEDIUM) and 0.053 s/lap (HARD)**, with driver × race clustered SEs of about 0.006. The SOFT rate is still assumed (21 stints).
-* SC laps run at **1.38×** Green pace, not 1.60×. The measured 2025 pit lane (21.4 s drive-through, 24.1 s with the stop) implies almost no geometric SC discount, but real SC stops are much cheaper: the **empirical discount is 0.71** [0.59, 0.85] (six dry races, values in [0, 1]).
-* With these values, **pit-if-neutralised is the best plan, about 2.4 s faster than the best one-stop** [2.3, 2.5] with a one-lap reaction delay (2.6 s with none, 1.6 s with two laps). It wins at every $P_{GS}>0$ and is best in **97%** of 300 parameter draws.
+* SC laps run at **1.38×** Green pace, not 1.60×. The measured 2025 pit lane (21.4 s drive-through, 24.1 s with the stop) implies almost no geometric SC discount, but real SC stops are much cheaper: the **empirical discount is 0.45** [0.31, 0.51] (seven dry races, measured against cars that stayed out).
+* With these values, **pit-if-neutralised is the best plan, about 0.9 s faster than the best one-stop** [0.8, 1.0] with a one-lap reaction delay (0.7 s with none, 0.6 s with two laps). It wins at every $P_{GS}>0$ tested and is best in **95%** of 300 parameter draws, but the 90% range of its advantage (0.0 to 1.3 s) reaches zero.
 * **Held-out validation (raw lap times, fit 2023–24, test 2025):** across a pit stop the model predicts the lap-time jump with RMSE 1.17 s, against 2.00 s for a flat line and 1.73 s for fuel only, and it wins in every leave-one-season-out split. Within a stint, fuel gain and wear cancel, so a flat line does as well or better (1.14 s vs 1.25 s). The SC-duration law fitted on 2008–17 passes on 2018–25 (KS p = 0.74). The 2008–17 onset rate predicts 8.7 SCs for 2018–25, and 6 were observed (p = 0.50).
 
 ![Calibration](figures/calibration_real_data.png)
 
-**Backtest on real results** ([BACKTEST.md](BACKTEST.md), protocol committed before the results): mixed. SC stops are cheaper, and that helped predict who came out ahead in Melbourne and Montreal, two circuits the model had not seen (17 of 24 contested pairs with the corrected discount). As originally calibrated it did no better than chance at Singapore (21 of 42), and waiting gave no measurable gain in finishing position.
+**Backtest on real results** ([BACKTEST.md](BACKTEST.md), protocol committed before the results): mixed. SC stops are cheaper, and that helped predict who came out ahead in Melbourne and Montreal, two circuits the model had not seen (17 of 24 contested pairs with the corrected discount). As first calibrated it did no better than chance at Singapore (21 of 42), and waiting gave no measurable gain in finishing position.
 
 **Team extension:** when both cars stop under the same neutralisation, the second car queues for about 3.3 s. With Safety-Car bunching working, leaving car B out is now slightly better for the team than double-stacking, by 0.37 s [0.27, 0.48] per race at the baseline rate. Both reactive team policies beat fixed plans by about 2–2.5 s at the baseline rate.
 
@@ -108,7 +106,7 @@ This project applies **numerical solution of ordinary differential equations** (
 
 ### Limitations
 
-Single objective (expected race time, not position); no full-field traffic (the team model covers team-mates only); track status inferred from lap times, since the public data has no status flag; compound pace offsets and the SOFT wear rate are still assumed; the SC discount $\alpha_{SC}$ is empirical and rests on six races, and $\alpha_{VSC}$ is scaled from it; the 2025 pit-lane speed applies throughout; no weather or red flags.
+Single objective (expected race time, not position); no full-field traffic (the team model covers team-mates only); track status inferred from lap times, since the public data has no status flag; compound pace offsets and the SOFT wear rate are still assumed; the SC discount $\alpha_{SC}$ is empirical and rests on seven races, and $\alpha_{VSC}$ is scaled from it; the 2025 pit-lane speed applies throughout; no weather or red flags.
 
 ### Future work
 

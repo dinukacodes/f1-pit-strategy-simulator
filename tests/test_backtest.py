@@ -38,8 +38,8 @@ def test_sc_stop_cost_is_measured_against_cars_that_stayed_out():
     """2013: 12 cars stopped, so the all-car median hides most of the cost."""
     d = B.load("singapore")
     st = C.all_status(d)
-    assert np.median(C.stop_losses(d, st, 2013)["sc"]) < 5
-    assert np.median(B.sc_costs_vs_stayers(d, st, 2013)) > 15
+    assert np.median(B.sc_costs_vs_all(d, st, 2013)) < 5
+    assert np.median(C.stop_losses(d, st, 2013)["sc"]) > 15
 
 
 def test_published_numbers():

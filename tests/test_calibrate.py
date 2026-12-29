@@ -93,6 +93,12 @@ def test_alpha_sc_is_empirical_and_bounded(cal):
     assert 0 <= cal["alpha_vsc"] <= cal["alpha_sc"]
 
 
+def test_alpha_sc_uses_cars_that_stayed_out(cal):
+    """Regression: against the all-car median the discount came out as 0.71."""
+    assert cal["alpha_sc"] == pytest.approx(0.454, abs=0.005)
+    assert sum(x["used"] for x in cal["sc_stop_years"]) == 7
+
+
 def test_calibrated_params_load_into_the_simulator(cal):
     pc = F.with_params(F.default_params(), **cal["params"])
     assert pc["alpha_mode"] == "fixed"

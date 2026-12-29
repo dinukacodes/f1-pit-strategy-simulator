@@ -40,7 +40,7 @@ Reproduce with `python src/backtest.py`.
 
 ### 1. The Safety-Car discount was too large
 
-| Dry Singapore race | Green stop | SC stop, against all cars (as calibrated) | SC stop, against cars that stayed out |
+| Dry Singapore race | Green stop | SC stop, against all cars (as first calibrated) | SC stop, against cars that stayed out |
 |---|---:|---:|---:|
 | 2011 | 30.3 s | 12.1 s | 18.2 s |
 | 2012 | 29.9 s | 14.3 s | 21.0 s |
@@ -50,7 +50,7 @@ Reproduce with `python src/backtest.py`.
 | 2019 | 28.5 s | 28.0 s | 26.6 s |
 | 2023 | 29.7 s | 4.1 s | 17.9 s |
 
-The median discount falls from 0.71 to **0.45**, close to the 0.43 of the baseline model. Re-running the calibrated comparison (notebook §6.8, same seeds) with 0.45 changes the headline: *pit-if-neutralised* beats the best one-stop by **0.9 s** [0.8, 1.0] instead of 2.4 s. It is still the best plan in 95% of 300 parameter draws, but the 90% range of its advantage, 0.0 to 1.3 s, reaches zero.
+The median discount falls from 0.71 to **0.45**, close to the 0.43 of the baseline model. Re-running the calibrated comparison (notebook §6.8, same seeds) with 0.45 changes the headline: *pit-if-neutralised* beats the best one-stop by **0.9 s** [0.8, 1.0] instead of 2.4 s. `src/calibrate.py` and the notebook now use the corrected measure. It is still the best plan in 95% of 300 parameter draws, but the 90% range of its advantage, 0.0 to 1.3 s, reaches zero.
 
 Mean absolute error of the predicted SC stop cost (each race predicted without itself), against cars that stayed out: 3.4 s with the fitted discount, 2.8 s with the 43% geometric discount, 9.9 s with no discount. The fitted value is no better than the geometric one.
 
@@ -66,7 +66,7 @@ Contested pairs the model called correctly:
 | Melbourne (unseen) | 11 of 18 | 7 of 13 |
 | Montreal (unseen) | 12 of 15 | 10 of 11 |
 
-With the model as calibrated, Singapore **fails** the protocol's criterion (more than half). The unseen circuits pass with either discount, 23 of 33 and 17 of 24. Pairs from one SC period are not independent, and 7 of Montreal's 10 come from a single one (2023), so these counts are weaker evidence than they look.
+With the model as first calibrated, Singapore **fails** the protocol's criterion (more than half). The unseen circuits pass with either discount, 23 of 33 and 17 of 24. Pairs from one SC period are not independent, and 7 of Montreal's 10 come from a single one (2023), so these counts are weaker evidence than they look.
 
 ### 3. Places gained by waiting, compared with stopping early
 

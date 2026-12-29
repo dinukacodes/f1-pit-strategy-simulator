@@ -44,6 +44,7 @@ REF_HALF_WINDOW = 7      # [laps] local Green pace = lower quartile of field med
 REF_QUANTILE = 25        # [%]   a 15-lap window tolerates a neutralised period of up to ~3 laps per side
 WET_RACES = {2017: "wet start", 2022: "wet start, delayed"}   # excluded from the SC pit-loss discount
 LAP1_RATIO = 1.25        # a standing start is slow anyway, so lap 1 needs a higher bar
+MIN_STAYERS = 3          # an SC stop needs >= 3 cars that stayed out to be measured against
 MIN_STINTS = 30         # a compound needs >= 30 clean stints for its own wear estimate
 SC_GAP_S = 1.5           # field closed up to < 1.5 s median gap -> Safety Car (bunching)
 
@@ -294,16 +295,19 @@ def stop_losses(data, status, year):
     """Net pit losses [s] of one race: in-lap + out-lap minus two reference laps.
 
     Green stops use the driver's median clean Green lap; stops whose in-lap and
-    out-lap are both under SC use the field's median on those laps (the SC pace)."""
+    out-lap are both under SC are compared with the cars that did NOT stop around
+    those laps (at least MIN_STAYERS of them). The median of all cars must not be
+    used: when most of the field stops under the SC it is itself the time of a
+    stopping car, and the stop looks almost free (see BACKTEST.md)."""
     T, drivers = race_matrix(data["singapore_laps"], year)
     col = {d: j for j, d in enumerate(drivers)}
     ps = data["singapore_pit_stops"]
     m = ps["year"] == year
     st = status[year]["status"]
-    pit_laps = {}
+    pit_laps, pit_in = {}, {}
     for d, l in zip(ps["driver"][m], ps["lap"][m]):
         pit_laps.setdefault(d, set()).update({int(l), int(l) + 1})
-    med = np.nanmedian(T, axis=1)
+        pit_in.setdefault(d, set()).add(int(l))
     green, under_sc = [], []
     for d, l in zip(ps["driver"][m], ps["lap"][m]):
         l, j = int(l), col.get(d)
@@ -320,7 +324,12 @@ def stop_losses(data, status, year):
                 if 0 < loss < 60:
                     green.append(loss)
         elif st[l - 1] == SC and st[l] == SC:
-            loss = tin + tout - med[l - 1] - med[l]
+            two = T[l - 1] + T[l]
+            stay = [two[k] for k, q in enumerate(drivers)
+                    if not pit_in.get(q, set()) & {l - 1, l, l + 1} and np.isfinite(two[k])]
+            if len(stay) < MIN_STAYERS:
+                continue
+            loss = tin + tout - np.median(stay)
             if -10 < loss < 60:
                 under_sc.append(loss)
     return dict(green=np.array(green), sc=np.array(under_sc))

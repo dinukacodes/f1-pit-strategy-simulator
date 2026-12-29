@@ -89,24 +89,20 @@ def sign_flip_p(x):
     return float((np.abs(s @ x) >= abs(x.sum()) - 1e-9).mean())
 
 
-def sc_costs_vs_stayers(data, status, year, min_stayers=3):
-    """SC stop costs [s]: in-lap + out-lap minus the median of the same two laps over cars that
-    did NOT stop around them. (calibrate.stop_losses compares with the median of all cars, which
-    is itself made of stopping cars when most of the field stops under the SC.)"""
+def sc_costs_vs_all(data, status, year):
+    """The original, flawed SC stop costs [s]: in-lap + out-lap minus the median of ALL cars on
+    those laps. Kept so that the first backtest can be reproduced; calibrate.stop_losses now
+    compares with the cars that stayed out."""
     T, drivers = C.race_matrix(data["singapore_laps"], year)
-    st, r = status[year]["status"], race(data, year)
+    st, r, med = status[year]["status"], race(data, year), np.nanmedian(T, axis=1)
     out = []
     for j, d in enumerate(drivers):
         for l in r["pits"][d]:
             if l < 2 or l + 1 > len(T) or st[l - 1] != C.SC or st[l] != C.SC:
                 continue
-            two = T[l - 1] + T[l]
-            stay = [two[k] for k, q in enumerate(drivers)
-                    if not r["pits"][q] & {l - 1, l, l + 1} and np.isfinite(two[k])]
-            if np.isfinite(two[j]) and len(stay) >= min_stayers:
-                loss = two[j] - np.median(stay)
-                if -10 < loss < 60:
-                    out.append(loss)
+            loss = T[l - 1, j] + T[l, j] - med[l - 1] - med[l]
+            if -10 < loss < 60:
+                out.append(loss)
     return np.array(out)
 
 
@@ -116,8 +112,8 @@ def stop_costs(data, status, years, circuit, stayers=False):
     for y in years:
         if y >= 2011 and not is_wet(status[y], y, circuit):
             s = C.stop_losses(data, status, y)
-            if stayers:
-                s["sc"] = sc_costs_vs_stayers(data, status, y)
+            if not stayers:
+                s["sc"] = sc_costs_vs_all(data, status, y)
             if len(s["green"]) >= 3:
                 sc = float(np.median(s["sc"])) if len(s["sc"]) >= 3 else np.nan
                 out[y] = (float(np.median(s["green"])), sc, len(s["green"]), len(s["sc"]))
@@ -132,7 +128,7 @@ def discount(costs, crew, leave_out=None):
 
 def run(circuit="singapore", crew=None, alpha=None, data_dir=None, stayers=False):
     """All tests for one circuit. alpha=None: leave-one-race-out discount from this circuit.
-    stayers=True measures SC stops against cars that stayed out (Amendment 1)."""
+    stayers=True measures SC stops against cars that stayed out (Amendment 1), False against all cars."""
     data = load(circuit, data_dir)
     status = C.all_status(data)
     years = [y for y in sorted(status) if y >= 2011]
@@ -208,12 +204,12 @@ def show(title, res):
 def main():
     import f1sim as F
     cal = C.calibrate(C.load_all(), F.default_params())
-    crew, old = cal["crew"]["mean"], cal["alpha_sc"]
+    crew, new = cal["crew"]["mean"], cal["alpha_sc"]
     d = load("singapore")
     st = C.all_status(d)
-    new = discount(stop_costs(d, st, sorted(st), "singapore", True), crew)
-    print("Singapore SC discount: %.2f against all cars (as calibrated), %.2f against cars that stayed out" % (old, new))
-    show("singapore, as calibrated", run("singapore", crew))
+    old = discount(stop_costs(d, st, sorted(st), "singapore"), crew)
+    print("Singapore SC discount: %.2f against all cars (as first calibrated), %.2f against cars that stayed out" % (old, new))
+    show("singapore, as first calibrated", run("singapore", crew))
     show("singapore, SC cost against cars that stayed out", run("singapore", crew, stayers=True))
     for c in ("melbourne", "montreal"):
         for a in (old, new):
